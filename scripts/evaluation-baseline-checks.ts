@@ -321,7 +321,7 @@ function recordedRelativePath(workspaceRoot: string, input: string): string | un
     : fromRoot.replaceAll('\\', '/')
 }
 
-export function verifyToolIsolation(bytes: Buffer, workspaceRoot: string, label: string): {
+function verifyToolIsolation(bytes: Buffer, workspaceRoot: string, label: string): {
   toolCalls: number
   nestedCalls: number
   toolFailures: number
@@ -365,7 +365,7 @@ export function verifyToolIsolation(bytes: Buffer, workspaceRoot: string, label:
   return { toolCalls, nestedCalls, toolFailures, nestedFailures }
 }
 
-export function verifyUserTurns(bytes: Buffer, scenario: EvaluationScenario, label: string): void {
+function verifyUserTurns(bytes: Buffer, scenario: EvaluationScenario, label: string): void {
   const messages = jsonLines(bytes, label).flatMap((row) => {
     const event = typeof row.event === 'object' && row.event !== null ? row.event as Record<string, unknown> : undefined
     const data = typeof event?.data === 'object' && event.data !== null ? event.data as Record<string, unknown> : undefined
@@ -382,7 +382,7 @@ export function verifyUserTurns(bytes: Buffer, scenario: EvaluationScenario, lab
   }
 }
 
-export function verifyTaskLifecycle(bytes: Buffer, taskId: string, scenario: EvaluationScenario, label: string): void {
+function verifyTaskLifecycle(bytes: Buffer, taskId: string, scenario: EvaluationScenario, label: string): void {
   const actions = jsonLines(bytes, label).flatMap((row) => {
     const event = typeof row.event === 'object' && row.event !== null ? row.event as Record<string, unknown> : undefined
     const data = typeof event?.data === 'object' && event.data !== null ? event.data as Record<string, unknown> : undefined
@@ -416,7 +416,7 @@ export function verifyTaskLifecycle(bytes: Buffer, taskId: string, scenario: Eva
   }
 }
 
-export function verifyModelRoutes(
+function verifyModelRoutes(
   bytes: Buffer,
   run: Record<string, unknown>,
   condition: string,
@@ -540,7 +540,7 @@ export function verifyRawPromptParity(
   }
 }
 
-export async function verifyRawArmArchive(
+async function verifyRawArmArchive(
   rawArchiveFiles: Map<string, Buffer>,
   rawRunRoot: string,
   scenarioId: string,
@@ -660,7 +660,7 @@ export async function verifyRawArmArchive(
   return rawArmRoot
 }
 
-export function verifyRawRavenStateSummary(
+function verifyRawRavenStateSummary(
   rawArchiveFiles: Map<string, Buffer>,
   rawArmRoot: string,
   scenarioId: string,
@@ -759,5 +759,63 @@ export function verifyRawRavenStateSummary(
     || selectedStructure !== task.selectedStructure
     || stopResumeSameTask !== task.stopResumeSameTask) {
     throw new Error(`${scenarioId} ${condition} Raven Task summary does not match decoded raw states and actions`)
+  }
+}
+
+export async function verifyBaselineArm(params: {
+  scenarioId: string
+  condition: string
+  arm: Record<string, unknown>
+  run: Record<string, unknown>
+  scenario: EvaluationScenario
+  scenarioBytes: Buffer
+  rubricBytes: Buffer
+  evaluationRoot: string
+  rawRunRoot: string
+  rawArchiveFiles: Map<string, Buffer> | undefined
+  isProduction: boolean
+  eventBytes: Buffer
+  modelBytes: Buffer
+}): Promise<void> {
+  const {
+    scenarioId, condition, arm, run, scenario, scenarioBytes, rubricBytes,
+    evaluationRoot, rawRunRoot, rawArchiveFiles, isProduction, eventBytes, modelBytes,
+  } = params
+  const label = `${scenarioId} ${condition}`
+  if (typeof arm.modelVisibleWorkspace !== 'string'
+    || (!posix.isAbsolute(arm.modelVisibleWorkspace) && !win32.isAbsolute(arm.modelVisibleWorkspace))) {
+    throw new Error(`${label} model-visible workspace is invalid`)
+  }
+  const rawArmRoot = rawArchiveFiles === undefined
+    ? undefined
+    : await verifyRawArmArchive(
+        rawArchiveFiles,
+        rawRunRoot,
+        scenarioId,
+        condition,
+        arm,
+        scenario,
+        scenarioBytes,
+        rubricBytes,
+        evaluationRoot,
+        eventBytes,
+        modelBytes,
+      )
+  if (isProduction) verifyUserTurns(eventBytes, scenario, label)
+  const eventCounts = verifyToolIsolation(eventBytes, arm.modelVisibleWorkspace, label)
+  const usage = record(arm.usage, `${label} usage`)
+  const failures = record(arm.protocolFailures, `${label} protocol failures`)
+  if (usage.toolCalls !== eventCounts.toolCalls || usage.ptcNestedCalls !== eventCounts.nestedCalls
+    || failures.toolResults !== eventCounts.toolFailures || failures.ptcNested !== eventCounts.nestedFailures) {
+    throw new Error(`${label} tool usage does not match Session events`)
+  }
+  verifyModelRoutes(modelBytes, run, condition, arm, label)
+  if (condition !== 'vanilla') {
+    const task = record(arm.ravenTask, `${label} Raven Task`)
+    if (typeof task.taskId !== 'string') throw new Error(`${label} Task ID is invalid`)
+    if (rawArchiveFiles !== undefined && rawArmRoot !== undefined) {
+      verifyRawRavenStateSummary(rawArchiveFiles, rawArmRoot, scenarioId, condition, arm, task, eventBytes)
+    }
+    verifyTaskLifecycle(eventBytes, task.taskId, scenario, label)
   }
 }

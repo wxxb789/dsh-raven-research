@@ -71,7 +71,7 @@ export async function safeEvaluationOutputPath(value: string): Promise<string> {
   return reserved
 }
 
-function hasControlCharacters(value: string): boolean {
+export function hasControlCharacters(value: string): boolean {
   return [...value].some(character => character.charCodeAt(0) <= 31 || character.charCodeAt(0) === 127)
 }
 

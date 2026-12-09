@@ -139,12 +139,7 @@ function aliasedFiles(value: unknown, label: string): Array<BaselineFile & { arm
   return result
 }
 
-export function decodeBaselineManifestV2(value: unknown): BaselineManifestV2 {
-  const root = exactRecord(value, [
-    'schemaVersion', 'baselineId', 'status', 'createdAt', 'suiteSha256', 'harnessCommit', 'ravenCommit',
-    'rawArchiveSha256', 'rawArchiveUrl', 'rawArchive', 'promotionDecision', 'scenarios',
-  ], 'baseline')
-  if (root.schemaVersion !== 2) throw new Error('baseline schemaVersion is unsupported')
+function commonManifest(root: Record<string, unknown>): Omit<BaselineManifestV2, 'schemaVersion' | 'rawArchive' | 'promotionDecision' | 'scenarios'> {
   const status = root.status
   if (status !== 'production' && status !== 'protocol') throw new Error('baseline status is invalid')
   const rawArchiveUrl = root.rawArchiveUrl
@@ -153,6 +148,24 @@ export function decodeBaselineManifestV2(value: unknown): BaselineManifestV2 {
   const ravenCommit = root.ravenCommit
   if (typeof harnessCommit !== 'string' || !COMMIT.test(harnessCommit)) throw new Error('baseline harnessCommit is invalid')
   if (typeof ravenCommit !== 'string' || !COMMIT.test(ravenCommit)) throw new Error('baseline ravenCommit is invalid')
+  return {
+    baselineId: safeId(root.baselineId, 'baselineId'),
+    status,
+    createdAt: timestamp(root.createdAt, 'baseline createdAt'),
+    suiteSha256: sha256(root.suiteSha256, 'baseline suiteSha256'),
+    harnessCommit,
+    ravenCommit,
+    rawArchiveSha256: sha256(root.rawArchiveSha256, 'baseline rawArchiveSha256'),
+    rawArchiveUrl,
+  }
+}
+
+export function decodeBaselineManifestV2(value: unknown): BaselineManifestV2 {
+  const root = exactRecord(value, [
+    'schemaVersion', 'baselineId', 'status', 'createdAt', 'suiteSha256', 'harnessCommit', 'ravenCommit',
+    'rawArchiveSha256', 'rawArchiveUrl', 'rawArchive', 'promotionDecision', 'scenarios',
+  ], 'baseline')
+  if (root.schemaVersion !== 2) throw new Error('baseline schemaVersion is unsupported')
   if (!Array.isArray(root.scenarios)) throw new Error('baseline scenarios must be an array')
   const scenarios = root.scenarios.map((raw, index): BaselineScenarioV2 => {
     const entry = exactRecord(raw, [
@@ -179,14 +192,7 @@ export function decodeBaselineManifestV2(value: unknown): BaselineManifestV2 {
   })
   return {
     schemaVersion: 2,
-    baselineId: safeId(root.baselineId, 'baselineId'),
-    status,
-    createdAt: timestamp(root.createdAt, 'baseline createdAt'),
-    suiteSha256: sha256(root.suiteSha256, 'baseline suiteSha256'),
-    harnessCommit,
-    ravenCommit,
-    rawArchiveSha256: sha256(root.rawArchiveSha256, 'baseline rawArchiveSha256'),
-    rawArchiveUrl,
+    ...commonManifest(root),
     rawArchive: file(root.rawArchive, 'rawArchive'),
     promotionDecision: file(root.promotionDecision, 'promotionDecision'),
     scenarios,

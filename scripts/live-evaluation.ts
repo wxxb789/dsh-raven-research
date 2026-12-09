@@ -25,6 +25,7 @@ import { runProcess } from './process.js'
 
 export {
   assertEvidenceContainsNoSecrets,
+  hasControlCharacters,
   safeEvaluationOutputPath,
   treeDigest,
   type EvaluationDraftRoute,

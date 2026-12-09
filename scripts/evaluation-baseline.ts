@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, posix, relative, resolve, win32 } from 'node:path'
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 
 import {
   analyzeEvaluationReviewsForPromotion,
@@ -31,16 +31,11 @@ import {
   expectedConditions,
   parseReviews,
   recomputeRunEligibility,
+  verifyBaselineArm,
   verifyDecisionFiles,
-  verifyModelRoutes,
-  verifyRawArmArchive,
   verifyRawPromptParity,
-  verifyRawRavenStateSummary,
   verifyReport,
   verifyReviewEvidence,
-  verifyTaskLifecycle,
-  verifyToolIsolation,
-  verifyUserTurns,
 } from './evaluation-baseline-checks.js'
 import { evaluationAssessorChecklist, evaluationReviewInstructions } from './evaluation-review.js'
 import { equalSets } from './evaluation-schema.js'
@@ -260,56 +255,21 @@ async function verifyV2(
     for (const alias of ['A', 'B'] as const) {
       const condition = unblinding.mapping[alias]
       const arm = record(runArms[condition], `${entry.scenarioId} ${condition} arm`)
-      if (typeof arm.modelVisibleWorkspace !== 'string'
-        || (!posix.isAbsolute(arm.modelVisibleWorkspace) && !win32.isAbsolute(arm.modelVisibleWorkspace))) {
-        throw new Error(`${entry.scenarioId} ${condition} model-visible workspace is invalid`)
-      }
-      let rawArmRoot: string | undefined
-      if (rawArchiveFiles !== undefined) {
-        rawArmRoot = await verifyRawArmArchive(
-          rawArchiveFiles,
-          entry.rawRunRoot,
-          entry.scenarioId,
-          condition,
-          arm,
-          scenario,
-          scenarioBytes,
-          rubricBytes,
-          evaluationRoot,
-          eventBytes[alias],
-          modelBytes[alias],
-        )
-      }
-      if (manifest.status === 'production') verifyUserTurns(eventBytes[alias], scenario, `${entry.scenarioId} ${condition}`)
-      const eventCounts = verifyToolIsolation(
-        eventBytes[alias], arm.modelVisibleWorkspace, `${entry.scenarioId} ${condition}`,
-      )
-      const usage = record(arm.usage, `${entry.scenarioId} ${condition} usage`)
-      const failures = record(arm.protocolFailures, `${entry.scenarioId} ${condition} protocol failures`)
-      if (usage.toolCalls !== eventCounts.toolCalls || usage.ptcNestedCalls !== eventCounts.nestedCalls
-        || failures.toolResults !== eventCounts.toolFailures || failures.ptcNested !== eventCounts.nestedFailures) {
-        throw new Error(`${entry.scenarioId} ${condition} tool usage does not match Session events`)
-      }
-      verifyModelRoutes(modelBytes[alias], run, condition, arm, `${entry.scenarioId} ${condition}`)
-      if (condition !== 'vanilla') {
-        const task = record(arm.ravenTask, `${entry.scenarioId} ${condition} Raven Task`)
-        if (typeof task.taskId !== 'string') throw new Error(`${entry.scenarioId} ${condition} Task ID is invalid`)
-        if (rawArchiveFiles !== undefined) {
-          if (rawArmRoot === undefined) {
-            throw new Error(`${entry.scenarioId} ${condition} final Raven state is absent from raw evidence`)
-          }
-          verifyRawRavenStateSummary(
-            rawArchiveFiles,
-            rawArmRoot,
-            entry.scenarioId,
-            condition,
-            arm,
-            task,
-            eventBytes[alias],
-          )
-        }
-        verifyTaskLifecycle(eventBytes[alias], task.taskId, scenario, `${entry.scenarioId} ${condition}`)
-      }
+      await verifyBaselineArm({
+        scenarioId: entry.scenarioId,
+        condition,
+        arm,
+        run,
+        scenario,
+        scenarioBytes,
+        rubricBytes,
+        evaluationRoot,
+        rawRunRoot: entry.rawRunRoot,
+        rawArchiveFiles,
+        isProduction: manifest.status === 'production',
+        eventBytes: eventBytes[alias],
+        modelBytes: modelBytes[alias],
+      })
     }
     const reviewCheck = verifyEvaluationReviews(scenario, entry.pairId, reviews, manifest.status === 'production', expectedBinding)
     if (!reviewCheck.pass) throw new Error(reviewCheck.issues.join('; '))
