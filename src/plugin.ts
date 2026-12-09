@@ -49,8 +49,8 @@ import {
 } from './plugin-retrieval.js'
 import {
   ACTION_FIELD_SUMMARY,
-  RAVEN_TOOL_PARAMETERS,
-  WORKSPACE_TOOL_PARAMETERS,
+  createRavenToolParameters,
+  createWorkspaceToolParameters,
 } from './plugin-schemas.js'
 import { RAVEN_PROMPT } from './prompt.js'
 import type { ProseLayoutOptions } from './prose.js'
@@ -238,7 +238,7 @@ function workspaceToolDefinition(
   return {
     name: WORKSPACE_TOOL_NAME,
     description: 'Maintain a durable Markdown llm-wiki Workspace whose lifecycle is separate from Raven Task lifecycle. Initialize or adopt without overwriting existing knowledge; ingest Source-normalized documents; grow concept, entity, comparison, or query pages from a completed Task; rebuild derived indexes; report deterministic health issues; and retrieve stored lexical candidates without embeddings. The tool only returns conditional file writes. It never writes files itself.',
-    parameters: WORKSPACE_TOOL_PARAMETERS,
+    parameters: createWorkspaceToolParameters(),
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: renderWorkspaceValue(value as unknown as RavenWorkspaceToolValue) }],
@@ -301,7 +301,7 @@ function toolDefinition(
   return {
     name: TOOL_NAME,
     description: `Maintain one progressive Raven Task across research, general writing, academic writing, or learning. Start once; discover uninspected Leads; synthesize recorded Claims into Insight Candidates; for substantive long-form writing battle materially different evidence-linked argument skeletons and intentionally select or hybridize one before prose; optionally compare Draft Variants; publish useful Checkpoints; steer the same taskId; stop/resume without loss; and complete only against the exact final Artifact. Research-only, summary, learning, small writing, and explicitly skipped work remain lightweight. Structure collaboration is a high-leverage discussion, not an approval gate. The stored Artifact is Markdown laid out one sentence per line. Inside an Agent Team the Task belongs to the Team. Exact action fields: ${ACTION_FIELD_SUMMARY}.`,
-    parameters: RAVEN_TOOL_PARAMETERS,
+    parameters: createRavenToolParameters(),
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: renderToolValue(value as unknown as RavenToolValue) }],

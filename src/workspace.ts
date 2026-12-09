@@ -620,7 +620,7 @@ export function createRavenWorkspaceEngine(options: RavenWorkspaceEngineOptions)
         })
       }
       const documents = parseDocuments(input.documents)
-      const verified = await verifyWorkspaceDocuments(documents, options.sourceVerifier, execution, validatedDocumentChecks)
+      const verified = await verifyWorkspaceDocuments(documents, options, execution, validatedDocumentChecks)
       const latestByUri = verified.verified.length === 0 ? undefined : latestRawPages(files)
       const additions = latestByUri === undefined
         ? []

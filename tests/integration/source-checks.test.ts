@@ -318,6 +318,7 @@ describe('Excerpt normalization', () => {
     ['a minus sign against a hyphen', 'the balance changed by \u22125 percent this year', 'changed by -5 percent'],
     ['a zero-width non-joiner', 'he will re\u200Csign the contract tomorrow', 'he will resign the contract'],
     ['a zero-width joiner', 'the co\u200Dop published its accounts', 'the coop published its accounts'],
+    ['a modifier letter prime against an ASCII apostrophe', 'the transliterated form is k\u02B9a in the glossary', "the transliterated form is k'a in the glossary"],
   ]
 
   for (const [label, body, excerpt] of refused) {

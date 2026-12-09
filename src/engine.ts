@@ -410,15 +410,15 @@ export function createRavenEngine(options: RavenEngineOptions): RavenEngine {
     }
 
     if (action === 'synthesize') {
-      return executeSynthesize(requireActiveTask(previous, args.taskId), args, options.now(), markDraftRecovery)
+      return executeSynthesize(requireActiveTask(previous, args.taskId), args, options.now, markDraftRecovery)
     }
 
     if (action === 'structure') {
-      return executeStructure(requireActiveTask(previous, args.taskId), args, options.now())
+      return executeStructure(requireActiveTask(previous, args.taskId), args, options.now)
     }
 
     if (action === 'select-structure') {
-      return executeSelectStructure(requireActiveTask(previous, args.taskId), args, options.now(), markDraftRecovery)
+      return executeSelectStructure(requireActiveTask(previous, args.taskId), args, options.now, markDraftRecovery)
     }
 
     if (action === 'draft') {

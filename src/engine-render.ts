@@ -146,7 +146,7 @@ function draftSectionContract(state: RavenTaskState, section: RavenSkeletonSecti
   }
 }
 
-export function draftRefinementContext(state: RavenTaskState, section?: RavenSkeletonSection): string {
+function draftRefinementContext(state: RavenTaskState, section?: RavenSkeletonSection): string {
   const parts = [`Outcome: ${state.outcome}`]
   if (section !== undefined) {
     parts.push([
@@ -165,13 +165,13 @@ export function draftRefinementContext(state: RavenTaskState, section?: RavenSke
   return parts.join('\n\n')
 }
 
-export function draftContext(state: RavenTaskState, refinementContext: string): string {
+function draftContext(state: RavenTaskState, refinementContext: string): string {
   return state.latestArtifact === null
     ? refinementContext
     : `${refinementContext}\n\nCurrent Artifact:\n${state.latestArtifact}`
 }
 
-export function draftSystemPrompt(layout: ProseLayoutOptions): string {
+function draftSystemPrompt(layout: ProseLayoutOptions): string {
   return [
     'You are independently drafting candidate prose for one bounded section of a larger work.',
     'Return ONLY the prose. No preamble, no explanation of your choices, no meta-commentary.',

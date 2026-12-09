@@ -518,7 +518,7 @@ function limitationFoldKey(kind: RavenLimitationKind, detail: string, sourceId?:
   return `${kind}\u0000${sourceId ?? ''}\u0000${normalized}`
 }
 
-export interface LimitationAppend {
+interface LimitationAppend {
   readonly limitations: RavenLimitation[]
   readonly dropped: number
 }

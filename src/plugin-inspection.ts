@@ -88,7 +88,7 @@ function decodeHtmlEntities(value: string): string {
 
 const TYPOGRAPHIC_FOLDS: readonly (readonly [RegExp, string])[] = [
   [/\u00AD|\u200B|\u2060|\uFEFF/g, ''],
-  [/[\u2018\u2019\u201A\u201B\u2032\u02BC\u02B9\u2035]/g, "'"],
+  [/[\u2018\u2019\u201A\u201B\u2032\u02BC\u2035]/g, "'"],
   [/[\u201C\u201D\u201E\u201F\u2033\u2036\u3003]/g, '"'],
   [/[\u2010\u2011\u2012\u2013\u2014\u2015\u2043\uFE58\uFE63\uFF0D]/g, '-'],
 ]

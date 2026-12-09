@@ -38,7 +38,7 @@ import { canonicalSourceUrl, sameSourceIdentity } from './url.js'
 
 const CHECK_STATUSES = ['reachable', 'failed', 'unavailable'] as const
 export const SHA256_PATTERN = /^sha256:[a-f0-9]{64}$/
-export const STABLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const STABLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 export function asObject(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -76,7 +76,7 @@ function validUrl(value: unknown): value is string {
   }
 }
 
-export function uniqueStrings(value: unknown, valid: (item: string) => boolean = () => true): value is string[] {
+function uniqueStrings(value: unknown, valid: (item: string) => boolean = () => true): value is string[] {
   return Array.isArray(value)
     && value.every(item => isString(item) && valid(item))
     && new Set(value).size === value.length

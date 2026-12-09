@@ -29,20 +29,20 @@ import {
 } from './plugin-inspection.js'
 import { canonicalSourceUrl, redactedLeadUrl, sameSourceIdentity } from './url.js'
 
-export function compactError(error: unknown): string {
+function compactError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
   return text.replaceAll(/\s+/g, ' ').slice(0, 300)
 }
 
-export function webHalf<K extends 'fetch' | 'search'>(ctx: Context, method: K): Pick<WebRuntime, K> | undefined {
+function webHalf<K extends 'fetch' | 'search'>(ctx: Context, method: K): Pick<WebRuntime, K> | undefined {
   const service: unknown = ctx.get('web')
   const candidate = asRecord(service)
   return typeof candidate?.[method] === 'function' ? service as Pick<WebRuntime, K> : undefined
 }
 
-export const WEB_FETCH_ABSENT_DETAIL = 'DeepSeek Harness web capability is not composed'
+const WEB_FETCH_ABSENT_DETAIL = 'DeepSeek Harness web capability is not composed'
 
-export type WebCapabilityState =
+type WebCapabilityState =
   | 'usable'
   | 'no-provider'
   | 'ambiguous'

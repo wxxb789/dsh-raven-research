@@ -18,7 +18,7 @@ export const WORKSPACE_PAGE_TYPES = ['query', 'concept', 'entity', 'comparison']
 export type RavenWorkspacePageType = typeof WORKSPACE_PAGE_TYPES[number]
 
 export const STRUCTURE_PATHS = ['wiki/SCHEMA.md', 'wiki/index.md', 'wiki/log.md'] as const
-export const GENERATED_INDEX_MARKER = '<!-- raven-workspace-index:v1 -->'
+const GENERATED_INDEX_MARKER = '<!-- raven-workspace-index:v1 -->'
 
 export const PAGE_DIRECTORIES: Readonly<Record<RavenWorkspacePageType, string>> = {
   query: 'queries',
@@ -27,14 +27,14 @@ export const PAGE_DIRECTORIES: Readonly<Record<RavenWorkspacePageType, string>> 
   comparison: 'comparisons',
 }
 
-export const PAGE_HEADINGS: Readonly<Record<RavenWorkspacePageType, string>> = {
+const PAGE_HEADINGS: Readonly<Record<RavenWorkspacePageType, string>> = {
   query: 'Queries',
   concept: 'Concepts',
   entity: 'Entities',
   comparison: 'Comparisons',
 }
 
-export const SCHEMA_SEED = `# Wiki Schema
+const SCHEMA_SEED = `# Wiki Schema
 
 Markdown files are the source of truth. Generated indexes are disposable derived state and may be rebuilt from pages.
 
@@ -77,7 +77,7 @@ export interface RavenWorkspaceHealth {
   readonly issues: readonly RavenWorkspaceIssue[]
 }
 
-export interface ParsedPage {
+interface ParsedPage {
   readonly fields: Readonly<Record<string, string>>
   readonly lists: Readonly<Record<string, readonly string[]>>
   readonly body: string
@@ -91,7 +91,7 @@ interface FrontmatterField {
   readonly continuation: readonly string[]
 }
 
-export interface VerifiedDocument {
+interface VerifiedDocument {
   readonly document: RavenWorkspaceDocument
   readonly check: SourceCheckResult
 }
@@ -110,7 +110,7 @@ function frontmatterFields(lines: readonly string[]): FrontmatterField[] {
   })
 }
 
-export function yamlString(value: string): string | undefined {
+function yamlString(value: string): string | undefined {
   const trimmed = value.trim()
   if (trimmed.length === 0) return undefined
   if (trimmed.startsWith('"')) {
@@ -224,7 +224,7 @@ export function fileMap(files: readonly RavenWorkspaceFile[]): Map<string, strin
   return new Map(files.map(file => [file.path, file.content]))
 }
 
-export function relativeWikiPath(path: string): string {
+function relativeWikiPath(path: string): string {
   return path.replace(/^wiki\//, '')
 }
 
@@ -300,7 +300,7 @@ export function renderIndex(files: readonly RavenWorkspaceFile[]): string {
   return `${lines.join('\n').trimEnd()}\n`
 }
 
-export function workspaceIssue(
+function workspaceIssue(
   severity: RavenWorkspaceIssue['severity'],
   code: string,
   detail: string,
@@ -392,7 +392,7 @@ export function structurePages(
   return { pages, ...(entry === undefined ? {} : { logEntry: entry }) }
 }
 
-export function updateFrontmatter(content: string, updates: Readonly<Record<string, string>>): string {
+function updateFrontmatter(content: string, updates: Readonly<Record<string, string>>): string {
   const match = /^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)([\s\S]*)$/.exec(content)
   if (match === null) throw new RavenTypeError('invalid-value', 'existing target page has no parseable frontmatter')
   const eol = (match[1] ?? '').includes('\r\n') ? '\r\n' : '\n'
@@ -553,7 +553,7 @@ function contradictionIds(state: RavenTaskState): string[] {
   return [...pairs].sort()
 }
 
-export function replaceRawCollision(
+function replaceRawCollision(
   pageValue: RavenWorkspaceFile,
   existing: ReadonlyMap<string, string>,
 ): RavenWorkspaceFile {
@@ -658,7 +658,7 @@ export function growWorkspacePage(
 
 export async function verifyWorkspaceDocuments(
   documents: readonly RavenWorkspaceDocument[],
-  verifier: SourceVerifier,
+  options: { readonly sourceVerifier: SourceVerifier },
   execution: RavenExecution,
   validateResults: (requests: readonly SourceCheckRequest[], value: unknown) => SourceCheckResult[],
 ): Promise<{ readonly verified: VerifiedDocument[]; readonly issues: RavenWorkspaceIssue[] }> {
@@ -690,7 +690,7 @@ export async function verifyWorkspaceDocuments(
   if (requests.length > 0) {
     try {
       const raw: unknown = await settleWithAbort(
-        verifier.verify(requests, execution.signal, execution),
+        options.sourceVerifier.verify(requests, execution.signal, execution),
         execution.signal,
       )
       execution.signal.throwIfAborted()

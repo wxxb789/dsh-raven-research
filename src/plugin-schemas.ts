@@ -11,13 +11,13 @@ import { ACTION_FIELDS } from './engine.js'
 import { WORKSPACE_ACTION_FIELDS, WORKSPACE_PAGE_TYPES } from './workspace.js'
 
 /** Render model guidance from the same per-action allow-list the runtime enforces. */
-export function summarizeActionFields(fieldsByAction: Readonly<Record<string, readonly string[]>>): string {
+function summarizeActionFields(fieldsByAction: Readonly<Record<string, readonly string[]>>): string {
   return Object.entries(fieldsByAction)
     .map(([action, fields]) => `${action}(${fields.filter(field => field !== 'action').join(', ') || 'no other field'})`)
     .join('; ')
 }
 
-export const WORKSPACE_ACTION_FIELD_SUMMARY = summarizeActionFields(WORKSPACE_ACTION_FIELDS)
+const WORKSPACE_ACTION_FIELD_SUMMARY = summarizeActionFields(WORKSPACE_ACTION_FIELDS)
 export const ACTION_FIELD_SUMMARY = summarizeActionFields(ACTION_FIELDS)
 
 const SOURCE_RESOURCE_SCHEMA = {
@@ -336,7 +336,7 @@ const WORKSPACE_DOCUMENT_SCHEMA = {
   },
 } as const
 
-export const WORKSPACE_TOOL_PARAMETERS = {
+const WORKSPACE_TOOL_PARAMETERS_TEMPLATE = {
   type: 'object',
   additionalProperties: false,
   required: ['action'],
@@ -391,7 +391,11 @@ export const WORKSPACE_TOOL_PARAMETERS = {
   },
 } as const
 
-export const RAVEN_TOOL_PARAMETERS = {
+export function createWorkspaceToolParameters() {
+  return structuredClone(WORKSPACE_TOOL_PARAMETERS_TEMPLATE)
+}
+
+const RAVEN_TOOL_PARAMETERS_TEMPLATE = {
   type: 'object',
   additionalProperties: false,
   required: ['action'],
@@ -534,3 +538,7 @@ export const RAVEN_TOOL_PARAMETERS = {
     },
   },
 } as const
+
+export function createRavenToolParameters() {
+  return structuredClone(RAVEN_TOOL_PARAMETERS_TEMPLATE)
+}

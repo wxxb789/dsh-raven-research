@@ -48,7 +48,7 @@ import {
   stableId,
 } from './engine-input.js'
 
-export function parseInsightCandidates(
+function parseInsightCandidates(
   value: unknown,
   existing: readonly RavenInsightCandidate[],
   knownClaims: ReadonlyMap<string, RavenClaimRecord>,
@@ -220,7 +220,7 @@ function parseSkeletonCounterargument(
   }
 }
 
-export function parseArgumentSkeleton(
+function parseArgumentSkeleton(
   value: unknown,
   label: string,
   claimIds: ReadonlySet<string>,
@@ -311,7 +311,7 @@ export function parseArgumentSkeleton(
   }
 }
 
-export function parseSkeletonCandidates(
+function parseSkeletonCandidates(
   value: unknown,
   claims: readonly RavenClaimRecord[],
   insights: readonly RavenInsightCandidate[],
@@ -363,7 +363,7 @@ export function parseSkeletonCandidates(
   return candidates
 }
 
-export function parseSkeletonBattle(
+function parseSkeletonBattle(
   value: unknown,
   candidateIds: ReadonlySet<string>,
 ): RavenSkeletonBattleEntry[] {
@@ -400,7 +400,7 @@ export function parseSkeletonBattle(
   })
 }
 
-export function parseSkeletonRecommendation(
+function parseSkeletonRecommendation(
   value: unknown,
   candidateIds: Pick<ReadonlySet<string>, 'has'>,
   label = 'recommendation',
@@ -495,7 +495,7 @@ function assertCandidateSelectionHeadroom(
 export function executeSynthesize(
   state: RavenTaskState,
   args: Record<string, unknown>,
-  at: string,
+  now: () => string,
   markDraftRecovery: (
     state: RavenTaskState,
     recommendation: 'research' | 'synthesis' | 'structure',
@@ -522,6 +522,7 @@ export function executeSynthesize(
     if (claim === undefined) throw new RavenError('evidence-conflict', `synthesis scope references unknown Claim ${claimId}`)
     return claim
   })
+  const at = now()
   const parsed = parseInsightCandidates(
     args.insights,
     state.insightCandidates,
@@ -577,7 +578,7 @@ export function executeSynthesize(
 export function executeStructure(
   state: RavenTaskState,
   args: Record<string, unknown>,
-  at: string,
+  now: () => string,
 ): RavenDispatchResult {
   if (state.structureMode === 'skip') {
     throw new RavenError(
@@ -589,6 +590,7 @@ export function executeStructure(
   const candidateIds = new Set(candidates.map(candidate => candidate.candidateId))
   const battle = parseSkeletonBattle(args.battle, candidateIds)
   const recommendation = parseSkeletonRecommendation(args.recommendation, candidateIds)
+  const at = now()
   const structureRound: RavenStructureRound = {
     ordinal: (state.structureRounds.at(-1)?.ordinal ?? 0) + 1,
     steeringRevision: state.steeringRevision,
@@ -623,7 +625,7 @@ export function executeStructure(
 export function executeSelectStructure(
   state: RavenTaskState,
   args: Record<string, unknown>,
-  at: string,
+  now: () => string,
   markDraftRecovery: (
     state: RavenTaskState,
     recommendation: 'research' | 'synthesis' | 'structure',
@@ -675,6 +677,7 @@ export function executeSelectStructure(
   if (skeleton === undefined) {
     throw new RavenError('evidence-conflict', 'selection references a Skeleton Candidate that is not in the latest round')
   }
+  const at = now()
   const selectedAtRevision = state.revision + 1
   const selection: RavenSelectedSkeleton = {
     ...recommendation,
