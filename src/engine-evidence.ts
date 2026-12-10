@@ -645,41 +645,50 @@ function citationIds(artifact: string): string[] {
 }
 
 const markdownParser = new MarkdownIt('commonmark')
-const FRONTMATTER_OPEN = /^-{3,}[ \t]*$/
-const FRONTMATTER_CLOSE = /^(?:-{3,}|\.{3,})[ \t]*$/
+const FRONTMATTER_OPEN = /^---$/
+const FRONTMATTER_CLOSE = /^(?:---|\.\.\.)$/
 
 function stripFrontmatter(artifact: string): string {
   const source = artifact.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '')
   const lines = source.split('\n')
   if (!FRONTMATTER_OPEN.test(lines[0] ?? '')) return source
   const close = lines.findIndex((line, index) => index > 0 && FRONTMATTER_CLOSE.test(line))
-  return close === -1 ? '' : lines.slice(close + 1).join('\n')
+  return close === -1 ? source : lines.slice(close + 1).join('\n')
 }
 
-function inlineScannableText(token: Token): string[] {
-  const segments: string[] = []
-  for (const child of token.children ?? []) {
-    if (child.type === 'code_inline') {
-      segments.push(' ')
-      continue
+function scannableInlineText(children: readonly Token[] | null): string {
+  let text = ''
+  for (const child of children ?? []) {
+    switch (child.type) {
+      case 'code_inline':
+        text += ' '
+        break
+      case 'link_open': {
+        const href = child.attrGet('href')
+        if (typeof href === 'string') text += ` ${href} `
+        break
+      }
+      case 'image': {
+        const src = child.attrGet('src')
+        if (typeof src === 'string') text += ` ${src} `
+        text += scannableInlineText(child.children)
+        break
+      }
+      case 'em_open':
+      case 'em_close':
+      case 'strong_open':
+      case 'strong_close':
+        text += child.markup
+        break
+      case 'softbreak':
+      case 'hardbreak':
+        text += '\n'
+        break
+      default:
+        text += child.content
     }
-    if (child.type === 'link_open') {
-      const href = child.attrGet('href')
-      if (typeof href === 'string') segments.push(href)
-      continue
-    }
-    if (child.type === 'image') {
-      const src = child.attrGet('src')
-      if (typeof src === 'string') segments.push(src)
-      continue
-    }
-    if (child.type === 'softbreak' || child.type === 'hardbreak') {
-      segments.push(' ')
-      continue
-    }
-    if (child.content.length > 0) segments.push(child.content)
   }
-  return segments
+  return text
 }
 
 /** Read URL-bearing prose: frontmatter, fenced and indented code, and inline code are not prose; link definitions emit no token. */
@@ -687,10 +696,10 @@ function citationScannableText(artifact: string): string {
   const segments: string[] = []
   for (const token of markdownParser.parse(stripFrontmatter(artifact), {})) {
     if (token.type === 'fence' || token.type === 'code_block') continue
-    if (token.type === 'inline') segments.push(...inlineScannableText(token))
+    if (token.type === 'inline') segments.push(scannableInlineText(token.children))
     else if (token.content.length > 0) segments.push(token.content)
   }
-  return segments.join(' ')
+  return segments.join('\n')
 }
 
 function urlIsAuthorized(url: URL, knownUrls: ReadonlySet<string>): boolean {

@@ -5,18 +5,30 @@ import { relevantSources, validateArtifactCitations } from '../../src/engine-evi
 
 const checkedAt = '2026-12-10T00:00:00.000Z'
 const registeredUrl = 'https://registered.example/report'
-const sources: readonly RavenSourceRecord[] = [{
-  sourceId: 'S1',
-  url: registeredUrl,
-  resource: { origin: 'web', uri: registeredUrl, mediaType: 'text/html' },
+const registeredUnderscoreUrl = 'https://registered.example/a/_b_'
+const registeredStarUrl = 'https://registered.example/a/*b*'
+const registeredImageUrl = 'https://registered.example/ok.png'
+
+const sourceRecord = (sourceId: string, url: string): RavenSourceRecord => ({
+  sourceId,
+  url,
+  resource: { origin: 'web', uri: url, mediaType: 'text/html' },
   representation: null,
   title: 'Registered report',
   locator: 'Findings',
   excerpt: 'the recorded figure',
   role: 'primary',
   inspectedAt: checkedAt,
-  check: { status: 'reachable', checkedAt, statusCode: 200, resolvedUrl: registeredUrl },
-}]
+  check: { status: 'reachable', checkedAt, statusCode: 200, resolvedUrl: url },
+})
+
+const primarySource = sourceRecord('S1', registeredUrl)
+const sources: readonly RavenSourceRecord[] = [
+  primarySource,
+  sourceRecord('S2', registeredUnderscoreUrl),
+  sourceRecord('S3', registeredStarUrl),
+  sourceRecord('S4', registeredImageUrl),
+]
 
 const scan = (artifact: string): void => validateArtifactCitations(artifact, sources, [])
 
@@ -60,6 +72,19 @@ describe('artifact citation scanning', () => {
     expect(() => scan('Literal `https://inline.example/x` then https://prose.example/y.')).toThrow('unregistered external URL')
   })
 
+  it('preserves emphasis delimiters inside bare URLs', () => {
+    expect(() => scan(`See ${registeredUnderscoreUrl} and ${registeredStarUrl} now.`)).not.toThrow()
+    expect(() => scan('See https://registered.example/report/_unregistered_ now.')).toThrow('unregistered external URL')
+    expect(() => scan('See https://registered.example/report/*unregistered* now.')).toThrow('unregistered external URL')
+    expect(() => scan('See https://registered.example/report/**unregistered** now.')).toThrow('unregistered external URL')
+  })
+
+  it('scans image alt text as well as the image destination', () => {
+    expect(() => scan('![https://evil.example/alt](https://registered.example/ok.png)')).toThrow('unregistered external URL')
+    expect(() => scan('![a report figure](https://registered.example/ok.png)')).not.toThrow()
+    expect(() => scan('![alt](https://unregistered.example/image.png)')).toThrow('unregistered external URL')
+  })
+
   it('ignores YAML frontmatter and link reference definitions', () => {
     const artifact = [
       '---',
@@ -82,6 +107,29 @@ describe('artifact citation scanning', () => {
     expect(() => scan('---\n---\nhttps://prose.example/x')).toThrow('unregistered external URL')
   })
 
+  it('does not swallow a document when a leading thematic break has no closing marker', () => {
+    expect(() => scan('---\nhttps://unregistered.example/x')).toThrow('unregistered external URL')
+  })
+
+  it('treats a four-dash line as a thematic break rather than frontmatter', () => {
+    expect(() => scan('----\nhttps://unregistered.example/x')).toThrow('unregistered external URL')
+  })
+
+  it('accepts frontmatter closed by a final marker at EOF', () => {
+    expect(() => scan('---\ntitle: https://hidden.example/x\n---')).not.toThrow()
+    expect(() => scan('---\ntitle: https://hidden.example/x\n...')).not.toThrow()
+  })
+
+  it('scans prose in blockquotes, lists, and headings', () => {
+    expect(() => scan('> A quote asserts https://unregistered.example/x.')).toThrow('unregistered external URL')
+    expect(() => scan('- A list item asserts https://unregistered.example/x.')).toThrow('unregistered external URL')
+    expect(() => scan('# https://unregistered.example/x')).toThrow('unregistered external URL')
+  })
+
+  it('still excludes fenced code inside a blockquote', () => {
+    expect(() => scan('> ```\n> https://blocked.example/x\n> ```')).not.toThrow()
+  })
+
   it('scans an inline link destination as prose', () => {
     expect(() => scan('See [the report](https://unregistered.example/x).')).toThrow('unregistered external URL')
     expect(() => scan(`See [the report](${registeredUrl}).`)).not.toThrow()
@@ -90,6 +138,6 @@ describe('artifact citation scanning', () => {
   it('extracts citations from prose and authorizes a registered prose URL', () => {
     const artifact = `The figure is recorded [@S1] and linked as ${registeredUrl}.`
     expect(() => scan(artifact)).not.toThrow()
-    expect(relevantSources(artifact, sources, [])).toEqual([...sources])
+    expect(relevantSources(artifact, sources, [])).toEqual([primarySource])
   })
 })
