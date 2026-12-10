@@ -140,6 +140,7 @@
     "@deepseek-ai/schemastery": "3.18.1",
     "@types/node": "22.20.7",
     "@types/react": "18.3.31",
+    "markdown-it": "15.0.3",
     "oxlint": "1.96.0",
     "react": "18.3.1",
     "tsdown": "0.23.8",

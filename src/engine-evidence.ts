@@ -1,3 +1,5 @@
+import MarkdownIt, { type Token } from 'markdown-it'
+
 import { settleWithAbort } from './abort.js'
 import {
   acceptedAnalysisPremise,
@@ -642,45 +644,62 @@ function citationIds(artifact: string): string[] {
     .filter((id): id is string => id !== undefined)
 }
 
-const FRONTMATTER_DELIMITER = /^-{3,}\s*$/
-const ARTIFACT_FENCE = /^(\s*)(`{3,}|~{3,})/
-const ARTIFACT_LINK_DEFINITION = /^\s{0,3}\[[^\]]+\]:/
+const markdownParser = new MarkdownIt('commonmark')
+const FRONTMATTER_OPEN = /^---$/
+const FRONTMATTER_CLOSE = /^(?:---|\.\.\.)$/
 
-/** Blank out protected regions (frontmatter, code blocks, inline code, link defs) preserving offsets. */
-function citationScannableText(artifact: string): string {
-  const lines = artifact.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')
-  const output: string[] = []
-  let fence: string | undefined
-  let inFrontmatter = false
-  for (const [index, line] of lines.entries()) {
-    if (index === 0 && FRONTMATTER_DELIMITER.test(line)) {
-      inFrontmatter = true
-      output.push('')
-      continue
+function stripFrontmatter(artifact: string): string {
+  const source = artifact.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '')
+  const lines = source.split('\n')
+  if (!FRONTMATTER_OPEN.test(lines[0] ?? '')) return source
+  const close = lines.findIndex((line, index) => index > 0 && FRONTMATTER_CLOSE.test(line))
+  return close === -1 ? source : lines.slice(close + 1).join('\n')
+}
+
+function scannableInlineText(children: readonly Token[] | null): string {
+  let text = ''
+  for (const child of children ?? []) {
+    switch (child.type) {
+      case 'code_inline':
+        text += ' '
+        break
+      case 'link_open': {
+        const href = child.attrGet('href')
+        if (typeof href === 'string') text += ` ${href} `
+        break
+      }
+      case 'image': {
+        const src = child.attrGet('src')
+        if (typeof src === 'string') text += ` ${src} `
+        text += scannableInlineText(child.children)
+        break
+      }
+      case 'em_open':
+      case 'em_close':
+      case 'strong_open':
+      case 'strong_close':
+        text += child.markup
+        break
+      case 'softbreak':
+      case 'hardbreak':
+        text += '\n'
+        break
+      default:
+        text += child.content
     }
-    if (inFrontmatter) {
-      if (FRONTMATTER_DELIMITER.test(line)) inFrontmatter = false
-      output.push('')
-      continue
-    }
-    if (fence !== undefined) {
-      if (line.trimStart().startsWith(fence)) fence = undefined
-      output.push('')
-      continue
-    }
-    const fenceMatch = ARTIFACT_FENCE.exec(line)
-    if (fenceMatch !== null) {
-      fence = fenceMatch[2] ?? '```'
-      output.push('')
-      continue
-    }
-    if (ARTIFACT_LINK_DEFINITION.test(line)) {
-      output.push('')
-      continue
-    }
-    output.push(line.replaceAll(/(`+)(?:(?!\1)[\s\S])*?\1/g, match => ' '.repeat(match.length)))
   }
-  return output.join('\n')
+  return text
+}
+
+/** Read URL-bearing prose: frontmatter, fenced and indented code, and inline code are not prose; link definitions emit no token. */
+function citationScannableText(artifact: string): string {
+  const segments: string[] = []
+  for (const token of markdownParser.parse(stripFrontmatter(artifact), {})) {
+    if (token.type === 'fence' || token.type === 'code_block') continue
+    if (token.type === 'inline') segments.push(scannableInlineText(token.children))
+    else if (token.content.length > 0) segments.push(token.content)
+  }
+  return segments.join('\n')
 }
 
 function urlIsAuthorized(url: URL, knownUrls: ReadonlySet<string>): boolean {
