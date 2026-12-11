@@ -1,8 +1,15 @@
-import { LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { Context } from '@deepseek-ai/cordis'
+import {
+  LlmAdapter,
+  CallId,
+  type GenerateOptions,
+  type Message,
+  type StreamChunk,
+} from '@deepseek-ai/dsh-llm'
 
 let nextCall = 0
 
-function textChunks(text) {
+function textChunks(text: string): StreamChunk[] {
   return [
     { type: 'block-start', index: 0, blockType: 'text' },
     { type: 'text-delta', index: 0, text },
@@ -12,8 +19,8 @@ function textChunks(text) {
   ]
 }
 
-function toolChunks(code) {
-  const id = ToolCallId(`raven-evaluation-fixture-${++nextCall}`)
+function toolChunks(code: string): StreamChunk[] {
+  const id = CallId(`raven-evaluation-fixture-${++nextCall}`)
   const args = JSON.stringify({ code, description: 'Drive deterministic Raven lifecycle smoke' })
   return [
     { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -24,33 +31,38 @@ function toolChunks(code) {
   ]
 }
 
-function latestHumanMessage(messages) {
+function latestHumanMessage(messages: readonly Message[]): { index: number; text: string } {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
-    if (message.role !== 'user' || message.source?.kind !== 'user') continue
+    if (message?.role !== 'user' || message.source?.kind !== 'user') continue
     return {
       index,
-      text: message.content.filter(block => block.type === 'text').map(block => block.text).join('\n'),
+      text: message.content
+        .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+        .map((block) => block.text)
+        .join('\n'),
     }
   }
   return { index: -1, text: '' }
 }
 
-function calledAfter(messages, index) {
-  return messages.slice(index + 1).some(message => message.role === 'assistant'
-    && message.content.some(block => block.type === 'tool-call' && block.name === 'run_code'))
+function calledAfter(messages: readonly Message[], index: number): boolean {
+  return messages.slice(index + 1).some((message) => message.role === 'assistant'
+    && message.content.some((block) => block.type === 'tool-call' && block.name === 'run_code'))
 }
 
-function taskId(messages) {
-  const text = messages.flatMap(message => message.role === 'user'
-    ? message.content.flatMap(block => block.type === 'tool-result'
-      ? block.content.filter(item => item.type === 'text').map(item => item.text)
+function taskId(messages: readonly Message[]): string | undefined {
+  const text = messages.flatMap((message) => message.role === 'user'
+    ? message.content.flatMap((block) => block.type === 'tool-result'
+      ? block.content
+          .filter((item): item is Extract<typeof item, { type: 'text' }> => item.type === 'text')
+          .map((item) => item.text)
       : [])
     : []).join('\n')
   return /rvn-[a-f0-9]{12}-\d+/u.exec(text)?.[0]
 }
 
-function lifecycleCode(prompt, id) {
+function lifecycleCode(prompt: string, id: string | undefined): string {
   if (id === undefined) {
     return [
       'const started = await tools.raven_task({ action: "start", outcome: "general-writing", request: "Deterministic evaluation lifecycle smoke.", grounding: "none", structureMode: "skip" });',
@@ -70,7 +82,7 @@ function lifecycleCode(prompt, id) {
 }
 
 class EvaluationFixtureAdapter extends LlmAdapter {
-  async * stream(options) {
+  override async * stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
     const human = latestHumanMessage(options.messages)
     const raven = String(options.system ?? '').includes('raven_task')
     const chunks = raven && !calledAfter(options.messages, human.index)
@@ -84,8 +96,8 @@ class EvaluationFixtureAdapter extends LlmAdapter {
 }
 
 export const name = 'raven-evaluation-fixture-llm'
-export const inject = ['llm']
+export const inject = ['llm'] as const
 
-export function apply(ctx) {
+export function apply(ctx: Context): void {
   ctx.llm.registerAdapter(['deepseek-official'], new EvaluationFixtureAdapter())
 }

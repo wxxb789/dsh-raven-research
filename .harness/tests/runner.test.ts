@@ -6,10 +6,9 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'bun:test'
 
-import { isDirectRun } from '../check.js'
+import { isDirectRun, main } from '../check.js'
 import { checks, groups } from '../checks/registry.js'
-import { resolveExecutable, resolveRepoRootFromHarnessEntry } from '../lib/paths.js'
-import { runCommand } from '../lib/process.js'
+import { resolveExecutable, resolveRepoRootFromHarnessEntry, runCommand } from '../lib/process.js'
 import {
   exitCode,
   renderHuman,
@@ -117,7 +116,7 @@ test('--list reports the same absolute root from root, a subdirectory, and $TEMP
   }
 })
 
-test('unknown arguments and groups print usage and exit 2 without running checks', () => {
+test('unknown arguments and groups return exit code 2 without running checks', async () => {
   const invocations = [
     ['--group', 'nope'],
     ['--bogus'],
@@ -127,16 +126,29 @@ test('unknown arguments and groups print usage and exit 2 without running checks
     ['--group', 'static', '--group', 'build'],
   ]
   for (const args of invocations) {
-    const result = spawnSync(process.execPath, [checkPath, ...args], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      env: process.env,
-      windowsHide: true,
-    })
-    assert.equal(result.status, 2, `${args.join(' ')} exited ${result.status}`)
-    assert.equal(result.stdout, '', `${args.join(' ')} wrote stdout`)
-    assert.ok(result.stderr.includes('Usage:'), `${args.join(' ')} omitted usage`)
+    let err = ''
+    const origErr = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      err += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+      return true
+    }) as typeof process.stderr.write
+    try {
+      const code = await main(args)
+      assert.equal(code, 2, `${args.join(' ')} returned ${code}`)
+      assert.ok(err.includes('Usage:'), `${args.join(' ')} omitted usage`)
+    } finally {
+      process.stderr.write = origErr
+    }
   }
+  const cli = spawnSync(process.execPath, [checkPath, '--group', 'nope'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: process.env,
+    windowsHide: true,
+  })
+  assert.equal(cli.status, 2)
+  assert.equal(cli.stdout, '')
+  assert.ok(cli.stderr.includes('Usage:'))
 })
 
 test.skipIf(!directoryLinks)('the direct-run guard canonicalizes symlinks and junctions', () => {

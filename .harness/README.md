@@ -1,56 +1,44 @@
 # Harness
 
-One command answers whether this tree passes:
-
-```bash
-pnpm run check
-```
-
-It runs `bun run .harness/check.ts`, which resolves the repository root from its own
-file (`import.meta.url`), so it works from the repo root, any subdirectory, or `$TEMP`.
-The harness is strict TypeScript executed by Bun; run it through Bun 1.4.5 or newer.
+One command answers whether this tree passes: `pnpm run check` (`bun run .harness/check.ts`).
+It resolves the repo root from `import.meta.url` (works from root, subdirs, or `$TEMP`) and
+runs on Bun 1.4.5+ with strict TypeScript and zero third-party harness dependencies.
 
 ## Commands
 
 | Command | Effect |
 | --- | --- |
-| `pnpm run check` | Run every required check in declared order. |
-| `pnpm run check -- --list` | Print the registry, groups, and resolved root without executing; cannot combine with `--json` or `--group`. |
+| `pnpm run check` | Run all checks in declared order. |
+| `pnpm run check -- --list` | Print registry, groups, and resolved root without running. |
 | `pnpm run check -- --json` | Emit one JSON object (`schema_version: 1`) instead of human lines. |
-| `pnpm run check -- --group <name>` | Run one group's checks, still in declared order; repeating `--group` is an error. |
-| `bun test` | Run the harness self-tests directly (`bunfig.toml` scopes discovery to `.harness/tests/`). |
+| `pnpm run check -- --group <name>` | Run one group's checks in declared order. |
+| `bun test` | Run parallel harness self-tests (`bunfig.toml` scopes to `.harness/tests/`). |
 
-Unknown flags or groups print usage to stderr and exit `2` before any check runs.
-Exit codes: `0` pass, `1` any check failed, `2` bad invocation or harness setup error.
+Exit codes: `0` pass, `1` check failure, `2` usage/setup error (stderr, runs nothing).
 
 ## Registry and groups
 
-Declared order is execution order. `build` precedes `test` because the Vitest suite
-imports `lib/client.js`; a missing build would fail those tests instead of proving behavior.
+Declared order is execution order (`build` precedes `test` because Vitest loads `lib/client.js`):
 
 | Group | Checks |
 | --- | --- |
-| `static` | `lint`, `typecheck`, `eol`, `eval-integrity` |
+| `static` | `lint`, `typecheck`, `eol`, `lockfile-hygiene`, `secrets`, `eval-integrity` |
 | `build` | `build` |
 | `test` | `build`, `test` |
 | `harness` | `harness-self-test`, `packaging` |
 
-The default run is all eight checks. `eol` asserts `git ls-files --eol` has zero
-`i/crlf` or `i/mixed` tracked files. `packaging` runs `pnpm pack --dry-run --json`
-and fails if the published tarball contains any path under `.harness/`; it also
-rejects a missing, empty, broad, or `.harness`-bearing `package.json` `files` allowlist.
+- `eol`: `git ls-files --eol -z` must report >0 tracked files and zero `i/crlf`/`i/mixed`.
+- `lockfile-hygiene`: guards committed lockfiles against corporate mirrors and `sha1-` hashes.
+- `secrets`: runs `gitleaks` with `.gitleaks.toml` (`SKIP` locally if missing, `FAIL` in CI).
+- `packaging`: validates `package.json` `files` and runs `pnpm --config.ignore-scripts=true pack --dry-run --json` to prove `.harness/` is absent without re-running `prepack`.
 
-## Statuses and verdict
+## Statuses, waivers, and verdict
 
-Checks report `PASS`, `FAIL`, `SKIP`, or `BOUNDARY`. Every registry check is
-required: a required `SKIP` or `BOUNDARY` is rewritten to `FAIL` before the
-verdict, and a run with zero executed checks is `FAIL`. There are no waivers or
-optional checks in this repository.
+Statuses: `PASS`, `FAIL`, `SKIP`, `BOUNDARY`. All checks are required except `secrets` when
+`CI` is unset (missing local `gitleaks` emits `GATE: PASS (partial: secrets)`). Required
+`SKIP`/`BOUNDARY` rewrites to `FAIL`; zero executed checks is `FAIL`. No waivers exist.
 
-Human output is bounded: at most 40 lines per failing check and 200 overall, with
-the tail retained because most tools put the actionable error last. The final line
-is `GATE: PASS`, `GATE: PASS (partial: <ids>)`, or `GATE: FAIL`. `--json` keeps
-the same exit codes and emits:
+Human output bounds failures to 40 lines/check and 200 total (tail retained). `--json` emits:
 
 ```json
 {"schema_version": 1, "ok": true, "partial": [], "checks": [{"id": "lint", "status": "PASS", "detail": "oxlint clean", "ms": 412}]}
@@ -58,25 +46,16 @@ the same exit codes and emits:
 
 ## CI wiring
 
-`.github/workflows/ci.yml` installs Bun with `oven-sh/setup-bun` pinned to a full
-commit SHA, then runs `pnpm run check` once per Node matrix entry and does not
-restate individual checks. The separate `pack` job still runs `pnpm run test:pack`
-because it needs public registry access, which the development machine may not
-have. `harness-self-test` (`bun test`, scoped by `bunfig.toml`) proves runner plumbing,
-parses the real workflow YAML with the `yaml` devDependency to assert CI parity,
-and exercises the packaging allowlist guard. The `packaging` check is the
-producer-real proof: it inspects the actual dry-run tarball inventory.
+Both `.github/workflows/ci.yml` and `.github/workflows/release.yml` SHA-pin every third-party
+action, pin `bun-version: '1.4.5'`, install pinned `gitleaks`, and invoke `pnpm run check`
+once without restating individual checks. `harness-self-test` parses both workflows with
+`Bun.YAML.parse` to enforce CI parity, group coverage, and 100% SHA pinning. The separate
+`pack` job runs `pnpm run test:pack` (needs public registry access).
 
 ## Platform notes
 
-- The harness never uses `shell: true`: commands use argv arrays with
-  `shell: false`. Windows `.cmd` shims run through an explicit
-  `cmd.exe /d /s /c` argv, and executables resolve through `PATHEXT`
-  (`pnpm.cmd`, not a guessed `.exe`).
-- Repo root and paths are canonicalized with `realpathSync.native`, so 8.3 short
-  paths (`RUNNER~1`) compare correctly. Timed-out children are killed as a tree
-  (`taskkill /T /F` on Windows, process group signals elsewhere) with a bounded
-  fallback deadline.
-- Child `\r\n` is normalized to `\n` before output, parsing, or truncation.
-- The runner has no third-party runtime dependencies; `yaml` is a devDependency
-  for the CI-parity self-test and `@types/bun` supplies the `bun:test` typings.
+- Spawns via `Bun.spawn` (`windowsHide: true`, no `shell: true`), temp-file stdio capture
+  read via `Bun.file().slice()`, `PATHEXT`/`Bun.which` resolution, and `taskkill /PID /T /F`
+  (Windows) or process-group signals (POSIX) on timeout.
+- Paths canonicalize via `realpathSync.native` (8.3 short-path safe); CRLF normalizes to LF.
+- CI runs on Linux (`ubuntu-latest`); Windows behavior is verified locally and via self-tests.

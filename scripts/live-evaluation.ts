@@ -325,7 +325,7 @@ async function prepareArm(
     ...(options.fixtureModel
       ? [
           '    - id: evaluation-fixture-llm',
-          `      name: ${JSON.stringify(pathToFileURL(resolve('scripts', 'evaluation-fixture-llm.mjs')).href)}`,
+          `      name: ${JSON.stringify(pathToFileURL(resolve('scripts', 'evaluation-fixture-llm.ts')).href)}`,
         ]
       : []),
     '    - id: evaluation-runner',

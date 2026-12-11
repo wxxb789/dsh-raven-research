@@ -115,7 +115,7 @@ export async function runPackaging({ cwd, env }: CheckContext): Promise<CheckOut
 
   const result = await runCommand({
     command: 'pnpm',
-    args: ['pack', '--dry-run', '--json'],
+    args: ['--config.ignore-scripts=true', 'pack', '--dry-run', '--json'],
     cwd,
     env,
     timeoutMs: 180_000,

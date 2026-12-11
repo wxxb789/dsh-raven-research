@@ -23,13 +23,13 @@ jobs:
     name: release gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.19.0'
           cache: pnpm
@@ -37,6 +37,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.5'
+
+      - name: Install gitleaks
+        run: bash .github/scripts/install-gitleaks.sh
 
       - run: pnpm install --frozen-lockfile
 
@@ -54,7 +57,7 @@ jobs:
           sha256sum raven.tgz > raven.tgz.sha256
 
       - name: Preserve the tested release tarball
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: raven-release-tarball
           path: .release/
@@ -114,7 +117,7 @@ jobs:
     name: pinned Harness compatibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -125,15 +128,15 @@ jobs:
           echo "commit=$(node -p \"require('./package.json').dshRaven.harnessCommit\")" >> "$GITHUB_OUTPUT"
           echo "version=$(node -p \"require('./package.json').dshRaven.harnessVersion\")" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: deepseek-ai/deepseek-harness
           ref: ${{ steps.harness-pin.outputs.commit }}
           path: .harness-under-test
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.19.0'
           cache: pnpm
@@ -172,13 +175,13 @@ jobs:
       # here and nowhere else in the file.
       id-token: write
     steps:
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.19.0'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Download the exact tested tarball
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: raven-release-tarball
           path: .release
