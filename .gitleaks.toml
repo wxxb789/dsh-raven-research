@@ -1,0 +1,4 @@
+title = "dsh-raven-research gitleaks config"
+
+[extend]
+useDefault = true

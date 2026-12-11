@@ -23,6 +23,14 @@ test('finds CRLF and mixed index EOL records', () => {
   )
 })
 
+test('tolerates tracked files pending worktree deletion (empty w/ field)', () => {
+  const deleted = 'i/lf    w/      attr/                 \t.harness/lib/old.ts\0'
+  const records = parseEolRecords(deleted)
+  assert.equal(records.length, 1)
+  assert.equal(records[0]?.index, 'lf')
+  assert.equal(records[0]?.worktree, '')
+  assert.equal(records[0]?.path, '.harness/lib/old.ts')
+})
 test('malformed git ls-files --eol output fails closed', () => {
   assert.throws(() => parseEolRecords('not-an-eol-record\0'), /unparseable/)
 })

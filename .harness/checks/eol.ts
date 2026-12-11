@@ -10,12 +10,13 @@ export interface EolRecord {
 
 // `git ls-files --eol -z` emits records like:
 //   i/lf    w/lf    attr/                  \tpath\0
+// Deleted-from-worktree tracked files have an empty worktree field (`w/      `).
 export function parseEolRecords(stdout: string): EolRecord[] {
   return stdout
     .split('\0')
     .filter((record) => record !== '')
     .map((record) => {
-      const match = /^i\/(\S+)\s+w\/(\S+)\s+attr\/(\S*)\s+(.*)$/s.exec(record)
+      const match = /^i\/(\S+)\s+w\/(\S*)\s+attr\/(\S*)\s+(.*)$/s.exec(record)
       if (match === null) {
         throw new Error(`unparseable git ls-files --eol record: ${JSON.stringify(record.slice(0, 120))}`)
       }

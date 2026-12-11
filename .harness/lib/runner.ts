@@ -189,29 +189,20 @@ export async function runChecks(
   }
 }
 
-export function exitCode(result: RunResult): 0 | 1 {
-  return result.ok ? 0 : 1
-}
+export const exitCode = (result: RunResult): 0 | 1 => (result.ok ? 0 : 1)
 
-export function renderJson(result: RunResult): JsonResult {
-  return {
-    schema_version: 1,
-    ok: result.ok,
-    partial: [...result.partial],
-    checks: result.checks.map((check) => ({
-      id: check.id,
-      status: check.status,
-      detail: check.detail,
-      ms: check.ms,
-    })),
-  }
-}
+export const renderJson = (result: RunResult): JsonResult => ({
+  schema_version: 1,
+  ok: result.ok,
+  partial: [...result.partial],
+  checks: result.checks.map(({ id, status, detail, ms }) => ({ id, status, detail, ms })),
+})
 
-export function verdictLine(result: RunResult): string {
-  if (!result.ok) return 'GATE: FAIL'
-  if (result.partial.length > 0) return `GATE: PASS (partial: ${result.partial.join(', ')})`
-  return 'GATE: PASS'
-}
+export const verdictLine = (result: RunResult): string => (
+  !result.ok ? 'GATE: FAIL'
+    : result.partial.length > 0 ? `GATE: PASS (partial: ${result.partial.join(', ')})`
+      : 'GATE: PASS'
+)
 
 export function renderHuman(result: RunResult, options: RenderHumanOptions = {}): string {
   const title = options.title ?? 'harness'

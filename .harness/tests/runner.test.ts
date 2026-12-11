@@ -6,10 +6,15 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'bun:test'
 
-import { isDirectRun } from '../check.js'
+import { isDirectRun, main } from '../check.js'
 import { checks, groups } from '../checks/registry.js'
-import { resolveExecutable, resolveRepoRootFromHarnessEntry } from '../lib/paths.js'
-import { runCommand } from '../lib/process.js'
+import {
+  buildLaunchSpec,
+  quoteForCmd,
+  resolveExecutable,
+  resolveRepoRootFromHarnessEntry,
+  runCommand,
+} from '../lib/process.js'
 import {
   exitCode,
   renderHuman,
@@ -117,7 +122,7 @@ test('--list reports the same absolute root from root, a subdirectory, and $TEMP
   }
 })
 
-test('unknown arguments and groups print usage and exit 2 without running checks', () => {
+test('unknown arguments and groups return exit code 2 without running checks', async () => {
   const invocations = [
     ['--group', 'nope'],
     ['--bogus'],
@@ -127,16 +132,29 @@ test('unknown arguments and groups print usage and exit 2 without running checks
     ['--group', 'static', '--group', 'build'],
   ]
   for (const args of invocations) {
-    const result = spawnSync(process.execPath, [checkPath, ...args], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      env: process.env,
-      windowsHide: true,
-    })
-    assert.equal(result.status, 2, `${args.join(' ')} exited ${result.status}`)
-    assert.equal(result.stdout, '', `${args.join(' ')} wrote stdout`)
-    assert.ok(result.stderr.includes('Usage:'), `${args.join(' ')} omitted usage`)
+    let err = ''
+    const origErr = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      err += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+      return true
+    }) as typeof process.stderr.write
+    try {
+      const code = await main(args)
+      assert.equal(code, 2, `${args.join(' ')} returned ${code}`)
+      assert.ok(err.includes('Usage:'), `${args.join(' ')} omitted usage`)
+    } finally {
+      process.stderr.write = origErr
+    }
   }
+  const cli = spawnSync(process.execPath, [checkPath, '--group', 'nope'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: process.env,
+    windowsHide: true,
+  })
+  assert.equal(cli.status, 2)
+  assert.equal(cli.stdout, '')
+  assert.ok(cli.stderr.includes('Usage:'))
 })
 
 test.skipIf(!directoryLinks)('the direct-run guard canonicalizes symlinks and junctions', () => {
@@ -315,28 +333,54 @@ test('captured child output is CRLF-normalized', async () => {
 })
 
 test.skipIf(process.platform !== 'win32')('Windows resolves PATHEXT shims and runs .cmd files without shell:true', async () => {
-  const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-cmd-'))
+  const tempRoot = mkdtempSync(join(tmpdir(), 'raven harness cmd '))
   try {
-    const binDir = join(tempRoot, 'node_modules', '.bin')
+    const binDir = join(tempRoot, 'dir with spaces', 'node_modules', '.bin')
     mkdirSync(binDir, { recursive: true })
-    const cmdPath = join(binDir, 'raven-probe.cmd')
-    writeFileSync(cmdPath, '@echo off\r\necho raven-probe-ok\r\n')
+    const cmdPath = join(binDir, 'raven probe.cmd')
+    writeFileSync(cmdPath, '@echo off\r\necho 1=[%~1]\r\necho 2=[%~2]\r\necho 3=[%~3]\r\n')
 
-    const resolved = resolveExecutable('raven-probe', tempRoot)
+    const resolved = resolveExecutable('raven probe', join(tempRoot, 'dir with spaces'))
     assert.ok(resolved !== undefined)
     assert.ok(resolved.toLowerCase().endsWith('.cmd'))
 
     const result = await runCommand({
       command: cmdPath,
-      args: ['argument with spaces'],
+      args: ['argument with spaces', '--config.ignore-scripts=true', 'a,b;c'],
       cwd: tempRoot,
       timeoutMs: 10_000,
     })
-    assert.equal(result.code, 0)
-    assert.match(result.stdout, /raven-probe-ok/)
+    assert.equal(result.code, 0, result.stderr)
+    assert.match(result.stdout, /1=\[argument with spaces\]/)
+    assert.match(result.stdout, /2=\[--config\.ignore-scripts=true\]/)
+    assert.match(result.stdout, /3=\[a,b;c\]/)
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
   }
+})
+
+test('quoteForCmd and buildLaunchSpec quote Windows batch delimiters (=, ,, ;, whitespace)', () => {
+  assert.equal(quoteForCmd('plain'), 'plain')
+  assert.equal(quoteForCmd(''), '""')
+  assert.equal(quoteForCmd('--config.ignore-scripts=true'), '"--config.ignore-scripts=true"')
+  assert.equal(quoteForCmd('a,b'), '"a,b"')
+  assert.equal(quoteForCmd('a;b'), '"a;b"')
+  assert.equal(quoteForCmd('with space'), '"with space"')
+
+  const spec = buildLaunchSpec(
+    'C:\\Program Files\\pnpm\\pnpm.cmd',
+    ['--config.ignore-scripts=true', 'pack', 'with space'],
+    { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+    'win32',
+  )
+  assert.equal(spec.windowsVerbatimArguments, true)
+  assert.deepEqual(spec.argv, [
+    'C:\\Windows\\System32\\cmd.exe',
+    '/d',
+    '/s',
+    '/c',
+    '""C:\\Program Files\\pnpm\\pnpm.cmd" "--config.ignore-scripts=true" pack "with space""',
+  ])
 })
 
 test.skipIf(process.platform !== 'win32')('Windows resolution honors env, Path casing, quotes, and PATHEXT order', () => {

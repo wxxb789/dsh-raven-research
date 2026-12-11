@@ -2,8 +2,8 @@
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { checks, groups, isGroupName, type GroupName } from './checks/registry.js'
-import { resolveRepoRootFromHarnessEntry } from './lib/paths.js'
+import { checks, groups, isGroupName, requiredCheckIds, type GroupName } from './checks/registry.js'
+import { resolveRepoRootFromHarnessEntry } from './lib/process.js'
 import { exitCode, renderHuman, renderJson, runChecks } from './lib/runner.js'
 
 interface Options {
@@ -87,11 +87,14 @@ function listChecks(root: string): string {
   return `${lines.join('\n')}\n`
 }
 
-async function main(): Promise<void> {
-  const parsed = parseArgs(process.argv.slice(2))
+export async function main(
+  argv: readonly string[] = process.argv.slice(2),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<number> {
+  const parsed = parseArgs(argv)
   if ('error' in parsed) {
     process.stderr.write(`error: ${parsed.error}\n\n${usage()}\n`)
-    process.exit(2)
+    return 2
   }
 
   const root = resolveRepoRootFromHarnessEntry(import.meta.url)
@@ -99,7 +102,7 @@ async function main(): Promise<void> {
 
   if (list) {
     process.stdout.write(listChecks(root))
-    return
+    return 0
   }
 
   const selected = group === null
@@ -107,22 +110,26 @@ async function main(): Promise<void> {
     : checks.filter((check) => groups[group].includes(check.id))
   if (selected.length === 0) {
     process.stderr.write(`error: group "${group ?? ''}" selects no checks\n\n${usage()}\n`)
-    process.exit(2)
+    return 2
   }
 
-  const result = await runChecks(selected, { cwd: root })
+  const result = await runChecks(selected, {
+    cwd: root,
+    env,
+    requiredIds: requiredCheckIds(selected, env),
+  })
   process.stdout.write(json
     ? `${JSON.stringify(renderJson(result))}\n`
     : renderHuman(result, { title: 'dsh-raven-research harness' }))
-  process.exitCode = exitCode(result)
+  return exitCode(result)
 }
 
 if (isDirectRun()) {
   try {
-    await main()
+    process.exitCode = await main()
   } catch (error) {
     const message = error instanceof Error ? error.stack ?? error.message : String(error)
     process.stderr.write(`HARNESS ERROR: ${message}\n`)
-    process.exit(2)
+    process.exitCode = 2
   }
 }
