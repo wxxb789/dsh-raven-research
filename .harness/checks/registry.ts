@@ -9,6 +9,7 @@ export const GROUP_NAMES = Object.freeze(['static', 'build', 'test', 'harness'] 
 
 export type GroupName = (typeof GROUP_NAMES)[number]
 
+// Local developer subset groups (ci.yml runs the full default registry via `pnpm run check`).
 export const groups: Readonly<Record<GroupName, readonly string[]>> = Object.freeze({
   static: ['lint', 'typecheck', 'eol', 'lockfile-hygiene', 'secrets', 'eval-integrity'],
   build: ['build'],

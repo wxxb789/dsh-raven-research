@@ -47,15 +47,16 @@ Human output bounds failures to 40 lines/check and 200 total (tail retained). `-
 ## CI wiring
 
 Both `.github/workflows/ci.yml` and `.github/workflows/release.yml` SHA-pin every third-party
-action, pin `bun-version: '1.4.5'`, install pinned `gitleaks`, and invoke `pnpm run check`
-once without restating individual checks. `harness-self-test` parses both workflows with
-`Bun.YAML.parse` to enforce CI parity, group coverage, and 100% SHA pinning. The separate
+action, pin `bun-version: '1.4.5'`, install pinned `gitleaks` via
+`bun run .github/scripts/install-gitleaks.ts`, and invoke the full `pnpm run check` once
+(groups above are local developer subsets, asserted complete by `ci-parity`). The separate
 `pack` job runs `pnpm run test:pack` (needs public registry access).
 
 ## Platform notes
 
-- Spawns via `Bun.spawn` (`windowsHide: true`, no `shell: true`), temp-file stdio capture
-  read via `Bun.file().slice()`, `PATHEXT`/`Bun.which` resolution, and `taskkill /PID /T /F`
-  (Windows) or process-group signals (POSIX) on timeout.
+- Spawns via `Bun.spawn` (`windowsHide: true`, no `shell: true`; `.cmd`/`.bat` wrapped via
+  explicit `ComSpec /d /s /c` + `windowsVerbatimArguments`), temp-file stdio capture via
+  `Bun.file().slice()`, `PATHEXT`/`Bun.which`, and `taskkill /T /F` or POSIX group `SIGKILL`.
+- `secrets` requires `.gitleaks.toml` and scans git working-tree files only (no gitignored dirs).
 - Paths canonicalize via `realpathSync.native` (8.3 short-path safe); CRLF normalizes to LF.
 - CI runs on Linux (`ubuntu-latest`); Windows behavior is verified locally and via self-tests.

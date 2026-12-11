@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 const MAX_CAPTURE_BYTES = 1_000_000
 const CMD_METACHARACTER = /["&|<>^%!\r\n]/
+const CMD_NEEDS_QUOTING = /[\s,;=]/
 const isWin = process.platform === 'win32'
 
 export interface RunCommandOptions {
@@ -66,10 +67,50 @@ export function resolveExecutable(
   return undefined
 }
 
+export interface LaunchSpec {
+  argv: string[]
+  windowsVerbatimArguments: boolean
+}
+
+export function quoteForCmd(value: string): string {
+  return value === '' || CMD_NEEDS_QUOTING.test(value) ? `"${value}"` : value
+}
+
+export function buildLaunchSpec(
+  executable: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv | null | undefined = process.env,
+  platform: NodeJS.Platform = process.platform,
+): LaunchSpec {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(executable)) {
+    return { argv: [executable, ...args], windowsVerbatimArguments: false }
+  }
+  const tokens = [executable, ...args]
+  const bad = tokens.find((token) => CMD_METACHARACTER.test(token))
+  if (bad !== undefined) {
+    throw new Error(`refusing to run .cmd/.bat with shell metacharacters: ${JSON.stringify(bad)}`)
+  }
+  const comSpec = envValue(env, 'ComSpec') ?? 'cmd.exe'
+  const commandLine = tokens.map(quoteForCmd).join(' ')
+  return {
+    argv: [comSpec, '/d', '/s', '/c', `"${commandLine}"`],
+    windowsVerbatimArguments: true,
+  }
+}
+
 async function waitExited(proc: Bun.Subprocess, ms: number): Promise<boolean> {
   const { promise, resolve } = Promise.withResolvers<boolean>()
   const timer = setTimeout(() => resolve(true), ms)
   return Promise.race([proc.exited.then(() => false), promise]).finally(() => clearTimeout(timer))
+}
+
+function processGroupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
 }
 
 async function killTree(proc: Bun.Subprocess): Promise<void> {
@@ -81,7 +122,8 @@ async function killTree(proc: Bun.Subprocess): Promise<void> {
     return
   }
   try { process.kill(-proc.pid, 'SIGTERM') } catch { try { proc.kill('SIGTERM') } catch { /* gone */ } }
-  if (!(await waitExited(proc, 2_000))) return
+  await waitExited(proc, 2_000)
+  if (!processGroupAlive(proc.pid)) return
   try { process.kill(-proc.pid, 'SIGKILL') } catch { try { proc.kill('SIGKILL') } catch { /* gone */ } }
   await waitExited(proc, 3_000)
 }
@@ -95,35 +137,46 @@ export async function runCommand({ command, args, cwd, timeoutMs = 300_000, env 
   const executable = resolveExecutable(command, cwd, env)
   if (executable === undefined) return { ...base, missing: command }
 
-  if (isWin && /\.(cmd|bat)$/i.test(executable)) {
-    const bad = [executable, ...args].find((token) => CMD_METACHARACTER.test(token))
-    if (bad !== undefined) return { ...base, launchError: `refusing to run .cmd/.bat with shell metacharacters: ${JSON.stringify(bad)}` }
+  let spec: LaunchSpec
+  try {
+    spec = buildLaunchSpec(executable, args, env)
+  } catch (error) {
+    return { ...base, launchError: error instanceof Error ? error.message : String(error) }
   }
 
-  const captureDir = mkdtempSync(join(tmpdir(), 'raven-harness-proc-'))
-  const stdoutPath = join(captureDir, 'stdout.log')
-  const stderrPath = join(captureDir, 'stderr.log')
+  let captureDir: string | undefined
   try {
+    captureDir = mkdtempSync(join(tmpdir(), 'raven-harness-proc-'))
+    const stdoutPath = join(captureDir, 'stdout.log')
+    const stderrPath = join(captureDir, 'stderr.log')
     let proc: Bun.Subprocess
-    const stdoutFd = openSync(stdoutPath, 'w')
-    const stderrFd = openSync(stderrPath, 'w')
+    let stdoutFd: number | undefined
+    let stderrFd: number | undefined
     try {
-      proc = Bun.spawn([executable, ...args], {
-        cwd, env, stdin: 'ignore', stdout: stdoutFd, stderr: stderrFd,
-        windowsHide: true, detached: !isWin,
+      stdoutFd = openSync(stdoutPath, 'w')
+      stderrFd = openSync(stderrPath, 'w')
+      proc = Bun.spawn(spec.argv, {
+        cwd,
+        env,
+        stdin: 'ignore',
+        stdout: stdoutFd,
+        stderr: stderrFd,
+        windowsHide: true,
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
+        detached: !isWin,
       })
     } catch (error) {
       return { ...base, spawnError: error instanceof Error ? error : new Error(String(error)) }
     } finally {
-      closeSync(stdoutFd)
-      closeSync(stderrFd)
+      if (stdoutFd !== undefined) closeSync(stdoutFd)
+      if (stderrFd !== undefined) closeSync(stderrFd)
     }
     const timedOut = await waitExited(proc, timeoutMs)
     if (timedOut) await killTree(proc)
     const [stdout, stderr] = await Promise.all([readCaptured(stdoutPath), readCaptured(stderrPath)])
     return { code: timedOut ? null : proc.exitCode, stdout, stderr, timedOut }
   } finally {
-    rmSync(captureDir, { recursive: true, force: true })
+    if (captureDir !== undefined) rmSync(captureDir, { recursive: true, force: true })
   }
 }
 

@@ -103,6 +103,16 @@ test('group coverage rejects empty, unknown, and uncovered checks', () => {
   assert.throws(() => assertGroupCoverage({ empty: [] }, checkIds), /has no checks/)
   assert.throws(() => assertGroupCoverage({ bad: ['does-not-exist'] }, checkIds), /unknown check/)
   assert.throws(() => assertGroupCoverage({ only: [checkIds[0] ?? 'lint'] }, checkIds), /does not belong to any group/)
+
+  const unknownGroupCi = parseWorkflow(ciSource)
+  jobsOf(unknownGroupCi).extra = {
+    'runs-on': 'ubuntu-latest',
+    steps: [{ run: 'pnpm run check -- --group bogus' }],
+  }
+  assert.throws(
+    () => assertCiParity(reparsed(unknownGroupCi), { restated, groups, checkIds }),
+    /invokes unknown group "bogus"/,
+  )
 })
 
 test('a restated check step in the check job is rejected', () => {

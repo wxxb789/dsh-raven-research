@@ -38,7 +38,7 @@ jobs:
           bun-version: '1.4.5'
 
       - name: Install gitleaks
-        run: bash .github/scripts/install-gitleaks.sh
+        run: bun run .github/scripts/install-gitleaks.ts
 
       - run: pnpm install --frozen-lockfile
 

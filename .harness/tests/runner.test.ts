@@ -8,7 +8,13 @@ import { test } from 'bun:test'
 
 import { isDirectRun, main } from '../check.js'
 import { checks, groups } from '../checks/registry.js'
-import { resolveExecutable, resolveRepoRootFromHarnessEntry, runCommand } from '../lib/process.js'
+import {
+  buildLaunchSpec,
+  quoteForCmd,
+  resolveExecutable,
+  resolveRepoRootFromHarnessEntry,
+  runCommand,
+} from '../lib/process.js'
 import {
   exitCode,
   renderHuman,
@@ -327,28 +333,54 @@ test('captured child output is CRLF-normalized', async () => {
 })
 
 test.skipIf(process.platform !== 'win32')('Windows resolves PATHEXT shims and runs .cmd files without shell:true', async () => {
-  const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-cmd-'))
+  const tempRoot = mkdtempSync(join(tmpdir(), 'raven harness cmd '))
   try {
-    const binDir = join(tempRoot, 'node_modules', '.bin')
+    const binDir = join(tempRoot, 'dir with spaces', 'node_modules', '.bin')
     mkdirSync(binDir, { recursive: true })
-    const cmdPath = join(binDir, 'raven-probe.cmd')
-    writeFileSync(cmdPath, '@echo off\r\necho raven-probe-ok\r\n')
+    const cmdPath = join(binDir, 'raven probe.cmd')
+    writeFileSync(cmdPath, '@echo off\r\necho 1=[%~1]\r\necho 2=[%~2]\r\necho 3=[%~3]\r\n')
 
-    const resolved = resolveExecutable('raven-probe', tempRoot)
+    const resolved = resolveExecutable('raven probe', join(tempRoot, 'dir with spaces'))
     assert.ok(resolved !== undefined)
     assert.ok(resolved.toLowerCase().endsWith('.cmd'))
 
     const result = await runCommand({
       command: cmdPath,
-      args: ['argument with spaces'],
+      args: ['argument with spaces', '--config.ignore-scripts=true', 'a,b;c'],
       cwd: tempRoot,
       timeoutMs: 10_000,
     })
-    assert.equal(result.code, 0)
-    assert.match(result.stdout, /raven-probe-ok/)
+    assert.equal(result.code, 0, result.stderr)
+    assert.match(result.stdout, /1=\[argument with spaces\]/)
+    assert.match(result.stdout, /2=\[--config\.ignore-scripts=true\]/)
+    assert.match(result.stdout, /3=\[a,b;c\]/)
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
   }
+})
+
+test('quoteForCmd and buildLaunchSpec quote Windows batch delimiters (=, ,, ;, whitespace)', () => {
+  assert.equal(quoteForCmd('plain'), 'plain')
+  assert.equal(quoteForCmd(''), '""')
+  assert.equal(quoteForCmd('--config.ignore-scripts=true'), '"--config.ignore-scripts=true"')
+  assert.equal(quoteForCmd('a,b'), '"a,b"')
+  assert.equal(quoteForCmd('a;b'), '"a;b"')
+  assert.equal(quoteForCmd('with space'), '"with space"')
+
+  const spec = buildLaunchSpec(
+    'C:\\Program Files\\pnpm\\pnpm.cmd',
+    ['--config.ignore-scripts=true', 'pack', 'with space'],
+    { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+    'win32',
+  )
+  assert.equal(spec.windowsVerbatimArguments, true)
+  assert.deepEqual(spec.argv, [
+    'C:\\Windows\\System32\\cmd.exe',
+    '/d',
+    '/s',
+    '/c',
+    '""C:\\Program Files\\pnpm\\pnpm.cmd" "--config.ignore-scripts=true" pack "with space""',
+  ])
 })
 
 test.skipIf(process.platform !== 'win32')('Windows resolution honors env, Path casing, quotes, and PATHEXT order', () => {

@@ -1,11 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  LlmAdapter,
-  CallId,
-  type GenerateOptions,
-  type Message,
-  type StreamChunk,
-} from '@deepseek-ai/dsh-llm'
+import * as dshLlm from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, Message, StreamChunk } from '@deepseek-ai/dsh-llm'
+
+// The pinned DSH 0.1.2-alpha.1 checkout renamed `CallId` -> `ToolCallId` without an alias,
+// while devDependencies still hold 0.1.0-rc.6 for local typecheck. Resolve `ToolCallId` first
+// so this fixture runs against the pinned target checkout while remaining strict-TS clean.
+type BrandedCallIdFn = (id: string) => dshLlm.CallId
+const brandToolCallId: BrandedCallIdFn = (
+  (dshLlm as Record<string, unknown>).ToolCallId as BrandedCallIdFn | undefined
+) ?? dshLlm.CallId
 
 let nextCall = 0
 
@@ -20,7 +23,7 @@ function textChunks(text: string): StreamChunk[] {
 }
 
 function toolChunks(code: string): StreamChunk[] {
-  const id = CallId(`raven-evaluation-fixture-${++nextCall}`)
+  const id = brandToolCallId(`raven-evaluation-fixture-${++nextCall}`)
   const args = JSON.stringify({ code, description: 'Drive deterministic Raven lifecycle smoke' })
   return [
     { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -81,7 +84,7 @@ function lifecycleCode(prompt: string, id: string | undefined): string {
   return `await tools.raven_task({ action: "resume", taskId: ${JSON.stringify(id)} });\nawait tools.raven_task({ action: "checkpoint", taskId: ${JSON.stringify(id)}, stage: "refine", summary: "Fixture final checkpoint.", artifact: "Fixture completed artifact." });\nreturn tools.raven_task({ action: "complete", taskId: ${JSON.stringify(id)}, artifact: "Fixture completed artifact." });`
 }
 
-class EvaluationFixtureAdapter extends LlmAdapter {
+class EvaluationFixtureAdapter extends dshLlm.LlmAdapter {
   override async * stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
     const human = latestHumanMessage(options.messages)
     const raven = String(options.system ?? '').includes('raven_task')

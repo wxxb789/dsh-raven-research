@@ -230,6 +230,20 @@ export function assertCiParity(
   if (aliasSegments.length !== 1) {
     throw new Error(`ci.yml check job must invoke "${alias}" exactly once; found ${aliasSegments.length}`)
   }
+  // If any job invokes `--group <name>`, assert every invoked group is declared in the registry.
+  if (options.groups !== undefined) {
+    for (const [jobName, job] of Object.entries(jobs)) {
+      for (const segment of runSegmentsOf(job)) {
+        const match = /--group\s+(\S+)/.exec(segment)
+        if (match !== null) {
+          const invokedGroup = match[1] ?? ''
+          if (!Object.hasOwn(options.groups, invokedGroup)) {
+            throw new Error(`ci.yml job "${jobName}" invokes unknown group "${invokedGroup}"`)
+          }
+        }
+      }
+    }
+  }
 
   const packJob = jobs.pack
   if (packJob === undefined) throw new Error('ci.yml has no separate "pack" job')
