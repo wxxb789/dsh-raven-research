@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { checks, groups } from './checks/registry.mjs'
 import { resolveRepoRootFromHarnessEntry } from './lib/paths.mjs'
 import { exitCode, renderHuman, renderJson, runChecks } from './lib/runner.mjs'
@@ -27,6 +30,7 @@ function parseArgs(argv) {
       continue
     }
     if (arg === '--group') {
+      if (options.group !== null) return { error: 'duplicate --group argument' }
       const group = argv[index + 1]
       if (group === undefined || group.startsWith('--')) {
         return { error: '--group requires a group name' }
@@ -40,7 +44,18 @@ function parseArgs(argv) {
     }
     return { error: `unknown argument: ${arg}` }
   }
+  if (options.list && options.json) return { error: '--list and --json are mutually exclusive' }
+  if (options.list && options.group !== null) return { error: '--list cannot be combined with --group' }
   return { options }
+}
+
+export function isDirectRun(entry = process.argv[1], moduleUrl = import.meta.url) {
+  if (typeof entry !== 'string' || entry === '') return false
+  try {
+    return realpathSync.native(entry) === realpathSync.native(fileURLToPath(moduleUrl))
+  } catch {
+    return false
+  }
 }
 
 function describeGroups(id) {
@@ -93,10 +108,12 @@ async function main() {
   process.exitCode = exitCode(result)
 }
 
-try {
-  await main()
-} catch (error) {
-  const message = error instanceof Error ? error.stack ?? error.message : String(error)
-  process.stderr.write(`HARNESS ERROR: ${message}\n`)
-  process.exit(2)
+if (isDirectRun()) {
+  try {
+    await main()
+  } catch (error) {
+    const message = error instanceof Error ? error.stack ?? error.message : String(error)
+    process.stderr.write(`HARNESS ERROR: ${message}\n`)
+    process.exit(2)
+  }
 }

@@ -1,3 +1,4 @@
+import { runEolCheck } from './eol.mjs'
 import { runPackaging } from './packaging.mjs'
 
 const PNPM = 'pnpm'
@@ -5,10 +6,11 @@ const CHECK_TESTS = [
   '.harness/tests/runner.test.mjs',
   '.harness/tests/ci-parity.test.mjs',
   '.harness/tests/packaging.test.mjs',
+  '.harness/tests/eol.test.mjs',
 ]
 
 export const groups = Object.freeze({
-  static: ['lint', 'typecheck', 'eval-integrity'],
+  static: ['lint', 'typecheck', 'eol', 'eval-integrity'],
   build: ['build'],
   test: ['build', 'test'],
   harness: ['harness-self-test', 'packaging'],
@@ -30,6 +32,12 @@ export const checks = Object.freeze([
     command: { name: PNPM, args: ['run', 'typecheck'] },
     timeoutMs: 180_000,
     passDetail: 'tsc clean',
+  },
+  {
+    id: 'eol',
+    title: 'Assert tracked text files use LF in the index',
+    run: runEolCheck,
+    timeoutMs: 120_000,
   },
   {
     id: 'eval-integrity',

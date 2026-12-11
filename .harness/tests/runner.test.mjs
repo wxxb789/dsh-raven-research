@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { isDirectRun } from '../check.mjs'
 import { checks, groups } from '../checks/registry.mjs'
 import { resolveExecutable, resolveRepoRootFromHarnessEntry } from '../lib/paths.mjs'
 import { runCommand } from '../lib/process.mjs'
@@ -56,6 +57,19 @@ test('resolves the repo root from the runner file, not from cwd', () => {
   }
 })
 
+test('harness modules are not hidden by gitignore patterns', () => {
+  const libDir = join(repoRoot, '.harness', 'lib')
+  for (const file of readdirSync(libDir)) {
+    const result = spawnSync('git', ['check-ignore', '--quiet', '--', `.harness/lib/${file}`], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env: process.env,
+      windowsHide: true,
+    })
+    assert.equal(result.status, 1, `.harness/lib/${file} is git-ignored: ${result.stdout}`)
+  }
+})
+
 test('--list reports the same absolute root from root, a subdirectory, and $TEMP', () => {
   const cwds = [repoRoot, testsDir, tmpdir()]
   for (const cwd of cwds) {
@@ -83,6 +97,9 @@ test('unknown arguments and groups print usage and exit 2 without running checks
     ['--group', 'nope'],
     ['--bogus'],
     ['--group'],
+    ['--list', '--json'],
+    ['--list', '--group', 'static'],
+    ['--group', 'static', '--group', 'build'],
   ]
   for (const args of invocations) {
     const result = spawnSync(process.execPath, [checkPath, ...args], {
@@ -94,6 +111,36 @@ test('unknown arguments and groups print usage and exit 2 without running checks
     assert.equal(result.status, 2, `${args.join(' ')} exited ${result.status}`)
     assert.equal(result.stdout, '', `${args.join(' ')} wrote stdout`)
     assert.ok(result.stderr.includes('Usage:'), `${args.join(' ')} omitted usage`)
+  }
+})
+
+test('the direct-run guard canonicalizes symlinks and junctions', (t) => {
+  assert.equal(isDirectRun(checkPath, pathToFileURL(checkPath).href), true)
+  assert.equal(isDirectRun(join(testsDir, 'runner.test.mjs'), pathToFileURL(checkPath).href), false)
+
+  const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-link-'))
+  const linkRoot = join(tempRoot, 'repo-link')
+  try {
+    try {
+      symlinkSync(repoRoot, linkRoot, process.platform === 'win32' ? 'junction' : 'dir')
+    } catch (error) {
+      t.skip(`directory links unavailable: ${error.code ?? error.message}`)
+      return
+    }
+
+    const linkedCheck = join(linkRoot, '.harness', 'check.mjs')
+    assert.equal(isDirectRun(linkedCheck, pathToFileURL(checkPath).href), true)
+
+    const result = spawnSync(process.execPath, [linkedCheck, '--list'], {
+      cwd: tempRoot,
+      encoding: 'utf8',
+      env: process.env,
+      windowsHide: true,
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(result.stdout.includes('root: '))
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true })
   }
 })
 
@@ -267,6 +314,70 @@ test('Windows resolves PATHEXT shims and runs .cmd files without shell:true', {
     })
     assert.equal(result.code, 0)
     assert.match(result.stdout, /raven-probe-ok/)
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('Windows resolution honors env, Path casing, quotes, and PATHEXT order', {
+  skip: process.platform !== 'win32',
+}, () => {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-path-'))
+  try {
+    const posixDir = join(tempRoot, 'posix-shims')
+    const cmdDir = join(tempRoot, 'cmd-shims')
+    mkdirSync(posixDir, { recursive: true })
+    mkdirSync(cmdDir, { recursive: true })
+    writeFileSync(join(posixDir, 'raven-probe'), '#!/bin/sh\nexit 0\n')
+    writeFileSync(join(cmdDir, 'raven-probe.cmd'), '@echo off\r\n')
+    writeFileSync(join(cmdDir, 'raven-probe.exe'), '')
+
+    const env = {
+      Path: `"${posixDir}"${delimiter}"${cmdDir}"`,
+      PATHEXT: '.CMD',
+    }
+    const resolved = resolveExecutable('raven-probe', tempRoot, env)
+    assert.ok(resolved !== undefined)
+    assert.ok(samePath(resolved, realpathSync.native(join(cmdDir, 'raven-probe.cmd'))))
+    assert.equal(resolveExecutable(join(posixDir, 'raven-probe'), tempRoot, env), undefined)
+
+    const direct = resolveExecutable(join(cmdDir, 'raven-probe'), tempRoot, env)
+    assert.ok(samePath(direct, realpathSync.native(join(cmdDir, 'raven-probe.cmd'))))
+
+    const explicit = resolveExecutable('raven-probe.cmd', tempRoot, {
+      Path: cmdDir,
+      PATHEXT: '.CMD',
+    })
+    assert.ok(samePath(explicit, realpathSync.native(join(cmdDir, 'raven-probe.cmd'))))
+
+    const preferExe = resolveExecutable('raven-probe', tempRoot, {
+      Path: cmdDir,
+      PATHEXT: '.EXE;.CMD',
+    })
+    assert.ok(preferExe.toLowerCase().endsWith('.exe'))
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('Windows .cmd launches reject shell metacharacters before spawn', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-inject-'))
+  try {
+    const cmdPath = join(tempRoot, 'echo-probe.cmd')
+    writeFileSync(cmdPath, '@echo off\r\necho raven-probe-ok\r\n')
+
+    for (const argument of ['a & echo INJECTED', '100%PATH%', 'quote"inside']) {
+      const result = await runCommand({
+        command: cmdPath,
+        args: [argument],
+        cwd: tempRoot,
+        timeoutMs: 10_000,
+      })
+      assert.match(result.launchError, /metacharacters/)
+      assert.ok(!String(result.stdout).includes('INJECTED'))
+    }
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
   }

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { stringify } from 'yaml'
 
 import { checks } from '../checks/registry.mjs'
-import { assertCiParity, parseWorkflow } from '../lib/ci-parity.mjs'
+import { assertCiParity, parseWorkflow, splitCommandSegments } from '../lib/ci-parity.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const ciPath = join(repoRoot, '.github', 'workflows', 'ci.yml')
@@ -44,6 +44,95 @@ test('a restated check step in the check job is rejected', () => {
     () => assertCiParity(reparsed(document), { restated }),
     /restates "pnpm run lint"/,
   )
+})
+
+test('a shell-chained check step is rejected before it can restate a check', () => {
+  const document = parseWorkflow(source)
+  const alias = document.jobs.check.steps.find((step) => step.run === 'pnpm run check')
+  assert.ok(alias !== undefined)
+  alias.run = 'pnpm run check && echo ok'
+
+  assert.throws(
+    () => assertCiParity(reparsed(document), { restated }),
+    /exactly one command/,
+  )
+})
+
+test('shell-chained and multi-line restated commands in any job are rejected', () => {
+  const chained = parseWorkflow(source)
+  chained.jobs.quality = {
+    'runs-on': 'ubuntu-latest',
+    steps: [{ run: 'echo before; pnpm run lint' }],
+  }
+  assert.throws(
+    () => assertCiParity(reparsed(chained), { restated }),
+    /restates "pnpm run lint"/,
+  )
+
+  const multiline = parseWorkflow(source)
+  multiline.jobs.quality = {
+    'runs-on': 'ubuntu-latest',
+    steps: [{ run: 'echo before\npnpm run build\n' }],
+  }
+  assert.throws(
+    () => assertCiParity(reparsed(multiline), { restated }),
+    /restates "pnpm run build"/,
+  )
+})
+
+test('command segmentation respects quoted operators', () => {
+  assert.deepEqual(
+    splitCommandSegments('echo "a && pnpm run lint" && pnpm run test'),
+    ['echo "a && pnpm run lint"', 'pnpm run test'],
+  )
+  assert.deepEqual(splitCommandSegments('pnpm run lint || echo failed'), ['pnpm run lint', 'echo failed'])
+})
+
+test('disabled gate jobs and steps are rejected', () => {
+  const disabledJob = parseWorkflow(source)
+  disabledJob.jobs.check.if = '${{ false }}'
+  assert.throws(
+    () => assertCiParity(reparsed(disabledJob), { restated }),
+    /disabled by if/,
+  )
+
+  const disabledStep = parseWorkflow(source)
+  disabledStep.jobs.check.steps[0].if = false
+  assert.throws(
+    () => assertCiParity(reparsed(disabledStep), { restated }),
+    /disabled by if/,
+  )
+})
+
+test('continue-on-error on gate jobs and steps is rejected', () => {
+  const jobLevel = parseWorkflow(source)
+  jobLevel.jobs.check['continue-on-error'] = 'true'
+  assert.throws(
+    () => assertCiParity(reparsed(jobLevel), { restated }),
+    /continue-on-error/,
+  )
+
+  const booleanJobLevel = parseWorkflow(source)
+  booleanJobLevel.jobs.check['continue-on-error'] = true
+  assert.throws(
+    () => assertCiParity(reparsed(booleanJobLevel), { restated }),
+    /continue-on-error/,
+  )
+
+  const stepLevel = parseWorkflow(source)
+  const alias = stepLevel.jobs.check.steps.find((step) => step.run === 'pnpm run check')
+  assert.ok(alias !== undefined)
+  alias['continue-on-error'] = '${{ true }}'
+  assert.throws(
+    () => assertCiParity(reparsed(stepLevel), { restated }),
+    /continue-on-error/,
+  )
+
+  const explicitlyFalse = parseWorkflow(source)
+  const harmless = explicitlyFalse.jobs.check.steps.find((step) => step.run === 'pnpm run check')
+  assert.ok(harmless !== undefined)
+  harmless['continue-on-error'] = false
+  assert.doesNotThrow(() => assertCiParity(reparsed(explicitlyFalse), { restated }))
 })
 
 test('a missing alias step is rejected', () => {

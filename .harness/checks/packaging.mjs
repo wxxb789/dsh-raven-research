@@ -3,49 +3,87 @@ import { join } from 'node:path'
 
 import { outputLines, runCommand } from '../lib/process.mjs'
 
+const BROAD_ENTRIES = new Set(['', '.', '..', '*', '**', '**/*', '*/*'])
+
+export function normalizeAllowlistEntry(entry) {
+  let normalized = entry.trim().replaceAll('\\', '/')
+  while (normalized.startsWith('./')) normalized = normalized.slice(2)
+  return normalized.replace(/\/+$/, '')
+}
+
+function isHarnessPath(path) {
+  return path.split('/').includes('.harness')
+}
+
 export function assertPackagingAllowlist(manifest) {
   if (!Array.isArray(manifest?.files) || manifest.files.length === 0) {
     throw new Error('package.json "files" must be a non-empty publication allowlist')
   }
 
-  for (const entry of manifest.files) {
-    if (typeof entry !== 'string' || entry.trim() === '') {
+  const normalized = []
+  for (const raw of manifest.files) {
+    if (typeof raw !== 'string' || raw.trim() === '') {
       throw new Error('package.json "files" contains an empty or non-string entry')
     }
-    if (entry === '.' || entry === '..' || entry === '*' || entry === '**' || entry.startsWith('!') || entry.startsWith('/') || entry.includes('..')) {
-      throw new Error(`package.json "files" contains a broad or escaping entry: ${entry}`)
+    if (raw.trim().startsWith('!')) {
+      throw new Error(`package.json "files" contains a negation entry: ${raw}`)
     }
-    if (entry === '.harness' || entry.startsWith('.harness/') || entry.startsWith('.harness\\')) {
-      throw new Error(`package.json "files" publishes harness sources: ${entry}`)
+    const entry = normalizeAllowlistEntry(raw)
+    if (BROAD_ENTRIES.has(entry) || entry.startsWith('/') || entry.includes('..')) {
+      throw new Error(`package.json "files" contains a broad or escaping entry: ${raw}`)
     }
+    if (isHarnessPath(entry)) {
+      throw new Error(`package.json "files" publishes harness sources: ${raw}`)
+    }
+    normalized.push(entry)
   }
 
-  if (!manifest.files.includes('lib')) {
+  if (!normalized.includes('lib')) {
     throw new Error('package.json "files" must include the built "lib" directory')
   }
 }
 
-export function parsePackJson(stdout) {
-  const marker = '\n{\n'
-  const markerIndex = stdout.lastIndexOf(marker)
-  const text = markerIndex >= 0 ? stdout.slice(markerIndex + 1) : stdout.trimStart()
-  if (!text.startsWith('{')) throw new Error('pnpm pack --json produced no JSON object')
-
-  let parsed
+function tryParseJson(text) {
   try {
-    parsed = JSON.parse(text)
-  } catch (error) {
-    throw new Error(`pnpm pack --json emitted invalid JSON: ${error instanceof Error ? error.message : String(error)}`)
+    return { ok: true, value: JSON.parse(text) }
+  } catch {
+    return { ok: false }
   }
-  if (!Array.isArray(parsed?.files)) throw new Error('pnpm pack --json result has no files array')
-  return parsed
+}
+
+function normalizePackPayload(parsed) {
+  const entries = Array.isArray(parsed) ? parsed : [parsed]
+  if (entries.length === 0) throw new Error('pnpm pack --json returned an empty array')
+  for (const entry of entries) {
+    if (!Array.isArray(entry?.files)) throw new Error('pnpm pack --json result has no files array')
+  }
+  return {
+    files: entries.flatMap((entry) => entry.files),
+    packages: entries.length,
+  }
+}
+
+export function parsePackJson(stdout) {
+  const direct = tryParseJson(stdout.trim())
+  if (direct.ok) return normalizePackPayload(direct.value)
+
+  const lines = stdout.split('\n')
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const first = lines[index].trimStart()
+    if (!first.startsWith('{') && !first.startsWith('[')) continue
+    const parsed = tryParseJson(lines.slice(index).join('\n').trim())
+    if (parsed.ok) return normalizePackPayload(parsed.value)
+  }
+
+  throw new Error('pnpm pack --json produced no parseable JSON value')
 }
 
 export function harnessEntries(files) {
   return files
     .map((file) => file?.path)
     .filter((path) => typeof path === 'string')
-    .filter((path) => path === '.harness' || path.startsWith('.harness/'))
+    .map((path) => normalizeAllowlistEntry(path))
+    .filter((path) => isHarnessPath(path))
 }
 
 export async function runPackaging({ cwd, env }) {
@@ -62,6 +100,9 @@ export async function runPackaging({ cwd, env }) {
 
   if (result.missing !== undefined) {
     return { status: 'SKIP', detail: `missing executable: ${result.missing}`, output: [], ran: false }
+  }
+  if (result.launchError !== undefined) {
+    return { status: 'FAIL', detail: result.launchError, output: [], ran: false }
   }
   if (result.timedOut) {
     return { status: 'FAIL', detail: 'pnpm pack --dry-run timed out', output: outputLines(result), ran: true }
@@ -92,7 +133,7 @@ export async function runPackaging({ cwd, env }) {
 
   return {
     status: 'PASS',
-    detail: `${packed.files.length} packed files; none under .harness/`,
+    detail: `${packed.files.length} packed files in ${packed.packages} package(s); none under .harness/`,
     output: [],
     ran: true,
   }

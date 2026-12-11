@@ -27,12 +27,29 @@ test('a .harness entry in the allowlist fails closed', () => {
     () => assertPackagingAllowlist({ files: ['lib', '.harness/check.mjs'] }),
     /publishes harness sources/,
   )
+  assert.throws(
+    () => assertPackagingAllowlist({ files: ['lib', './.harness/'] }),
+    /publishes harness sources/,
+  )
+  assert.throws(
+    () => assertPackagingAllowlist({ files: ['lib', '.harness\\check.mjs'] }),
+    /publishes harness sources/,
+  )
+  assert.throws(
+    () => assertPackagingAllowlist({ files: ['lib', 'lib/.harness/leak.mjs'] }),
+    /publishes harness sources/,
+  )
 })
 
 test('a broad allowlist entry fails closed', () => {
   assert.throws(() => assertPackagingAllowlist({ files: ['**'] }), /broad or escaping/)
-  assert.throws(() => assertPackagingAllowlist({ files: ['lib', '!scripts'] }), /broad or escaping/)
+  assert.throws(() => assertPackagingAllowlist({ files: ['**/*'] }), /broad or escaping/)
+  assert.throws(() => assertPackagingAllowlist({ files: ['lib', '!scripts'] }), /negation entry/)
   assert.throws(() => assertPackagingAllowlist({ files: ['lib', '../outside'] }), /broad or escaping/)
+})
+
+test('allowlist normalization accepts ./ and trailing slashes for lib', () => {
+  assert.doesNotThrow(() => assertPackagingAllowlist({ files: ['./lib/'] }))
 })
 
 test('a missing or empty allowlist fails closed', () => {
@@ -48,12 +65,26 @@ test('pnpm pack JSON is parsed from real lifecycle noise', () => {
   }
   const stdout = `ℹ tsdown build output\n✔ build complete\n\n${JSON.stringify(payload, null, 2)}\n`
   const parsed = parsePackJson(stdout)
-  assert.equal(parsed.name, 'dsh-raven-research')
+  assert.equal(parsed.packages, 1)
   assert.deepEqual(parsed.files.map((file) => file.path), ['lib/index.js', 'LICENSE'])
 })
 
+test('pnpm pack JSON accepts an array and compact output after lifecycle noise', () => {
+  const arrayPayload = [
+    { files: [{ path: 'lib/a.js' }] },
+    { files: [{ path: 'lib/b.js' }, { path: 'LICENSE' }] },
+  ]
+  const parsedArray = parsePackJson(`noise\n${JSON.stringify(arrayPayload, null, 2)}\n`)
+  assert.equal(parsedArray.packages, 2)
+  assert.deepEqual(parsedArray.files.map((file) => file.path), ['lib/a.js', 'lib/b.js', 'LICENSE'])
+
+  const parsedCompact = parsePackJson(`noise\n${JSON.stringify({ files: [{ path: 'lib/index.js' }] })}`)
+  assert.equal(parsedCompact.packages, 1)
+  assert.deepEqual(parsedCompact.files.map((file) => file.path), ['lib/index.js'])
+})
+
 test('pnpm pack JSON parser rejects missing or invalid output', () => {
-  assert.throws(() => parsePackJson('no json here'), /no JSON object/)
+  assert.throws(() => parsePackJson('no json here'), /no parseable JSON value/)
   assert.throws(() => parsePackJson('{\n  "files": "nope"\n}'), /no files array/)
 })
 
@@ -62,8 +93,17 @@ test('only paths under the literal .harness/ directory are leaks', () => {
     { path: 'lib/index.js' },
     { path: '.harness/check.mjs' },
     { path: '.harness' },
+    { path: './.harness/check.mjs' },
+    { path: '.harness\\check.mjs' },
+    { path: 'package/.harness/leak.mjs' },
     { path: '.harness-under-test/fixture.txt' },
     { path: 'lib/.harness.js' },
   ])
-  assert.deepEqual(leaked, ['.harness/check.mjs', '.harness'])
+  assert.deepEqual(leaked, [
+    '.harness/check.mjs',
+    '.harness',
+    '.harness/check.mjs',
+    '.harness/check.mjs',
+    'package/.harness/leak.mjs',
+  ])
 })

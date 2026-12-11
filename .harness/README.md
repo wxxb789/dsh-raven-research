@@ -14,30 +14,29 @@ file (`import.meta.url`), so it works from the repo root, any subdirectory, or `
 | Command | Effect |
 | --- | --- |
 | `pnpm run check` | Run every required check in declared order. |
-| `pnpm run check -- --list` | Print the registry, groups, and resolved root without executing. |
+| `pnpm run check -- --list` | Print the registry, groups, and resolved root without executing; cannot combine with `--json` or `--group`. |
 | `pnpm run check -- --json` | Emit one JSON object (`schema_version: 1`) instead of human lines. |
-| `pnpm run check -- --group <name>` | Run one group's checks, still in declared order. |
+| `pnpm run check -- --group <name>` | Run one group's checks, still in declared order; repeating `--group` is an error. |
 
 Unknown flags or groups print usage to stderr and exit `2` before any check runs.
 Exit codes: `0` pass, `1` any check failed, `2` bad invocation or harness setup error.
 
 ## Registry and groups
 
-Declared order is execution order. `build` is before `test` because the Vitest
-suite imports `lib/client.js`, a browser build artifact; a missing build fails those
-tests rather than proving product behavior.
+Declared order is execution order. `build` precedes `test` because the Vitest suite
+imports `lib/client.js`; a missing build would fail those tests instead of proving behavior.
 
 | Group | Checks |
 | --- | --- |
-| `static` | `lint`, `typecheck`, `eval-integrity` |
+| `static` | `lint`, `typecheck`, `eol`, `eval-integrity` |
 | `build` | `build` |
 | `test` | `build`, `test` |
 | `harness` | `harness-self-test`, `packaging` |
 
-The default run is all seven checks. `packaging` runs `pnpm pack --dry-run --json`
+The default run is all eight checks. `eol` asserts `git ls-files --eol` has zero
+`i/crlf` or `i/mixed` tracked files. `packaging` runs `pnpm pack --dry-run --json`
 and fails if the published tarball contains any path under `.harness/`; it also
-rejects a missing, empty, broad, or `.harness`-bearing `package.json` `files`
-allowlist.
+rejects a missing, empty, broad, or `.harness`-bearing `package.json` `files` allowlist.
 
 ## Statuses and verdict
 
@@ -76,5 +75,4 @@ check is the producer-real proof: it inspects the actual dry-run tarball invento
   (`taskkill /T /F` on Windows, process group signals elsewhere) with a bounded
   fallback deadline.
 - Child `\r\n` is normalized to `\n` before output, parsing, or truncation.
-- The runner itself has no third-party dependencies. The `yaml` package is a
-  devDependency used only by the CI-parity self-test.
+- The runner has no third-party dependencies; `yaml` is a devDependency for the CI-parity self-test.
