@@ -6,8 +6,9 @@ One command answers whether this tree passes:
 pnpm run check
 ```
 
-It runs `node .harness/check.mjs`, which resolves the repository root from its own
+It runs `bun run .harness/check.ts`, which resolves the repository root from its own
 file (`import.meta.url`), so it works from the repo root, any subdirectory, or `$TEMP`.
+The harness is strict TypeScript executed by Bun; run it through Bun 1.4.5 or newer.
 
 ## Commands
 
@@ -17,6 +18,7 @@ file (`import.meta.url`), so it works from the repo root, any subdirectory, or `
 | `pnpm run check -- --list` | Print the registry, groups, and resolved root without executing; cannot combine with `--json` or `--group`. |
 | `pnpm run check -- --json` | Emit one JSON object (`schema_version: 1`) instead of human lines. |
 | `pnpm run check -- --group <name>` | Run one group's checks, still in declared order; repeating `--group` is an error. |
+| `bun test` | Run the harness self-tests directly (`bunfig.toml` scopes discovery to `.harness/tests/`). |
 
 Unknown flags or groups print usage to stderr and exit `2` before any check runs.
 Exit codes: `0` pass, `1` any check failed, `2` bad invocation or harness setup error.
@@ -56,13 +58,14 @@ the same exit codes and emits:
 
 ## CI wiring
 
-`.github/workflows/ci.yml` runs `pnpm run check` once per Node matrix entry and
-does not restate individual checks. The separate `pack` job still runs
-`pnpm run test:pack` because it needs public registry access, which the development
-machine may not have. `harness-self-test` (`node --test .harness/tests/*.test.mjs`)
-proves runner plumbing, parses the real workflow YAML with the `yaml` devDependency
-to assert CI parity, and exercises the packaging allowlist guard. The `packaging`
-check is the producer-real proof: it inspects the actual dry-run tarball inventory.
+`.github/workflows/ci.yml` installs Bun with `oven-sh/setup-bun` pinned to a full
+commit SHA, then runs `pnpm run check` once per Node matrix entry and does not
+restate individual checks. The separate `pack` job still runs `pnpm run test:pack`
+because it needs public registry access, which the development machine may not
+have. `harness-self-test` (`bun test`, scoped by `bunfig.toml`) proves runner plumbing,
+parses the real workflow YAML with the `yaml` devDependency to assert CI parity,
+and exercises the packaging allowlist guard. The `packaging` check is the
+producer-real proof: it inspects the actual dry-run tarball inventory.
 
 ## Platform notes
 
@@ -75,4 +78,5 @@ check is the producer-real proof: it inspects the actual dry-run tarball invento
   (`taskkill /T /F` on Windows, process group signals elsewhere) with a bounded
   fallback deadline.
 - Child `\r\n` is normalized to `\n` before output, parsing, or truncation.
-- The runner has no third-party dependencies; `yaml` is a devDependency for the CI-parity self-test.
+- The runner has no third-party runtime dependencies; `yaml` is a devDependency
+  for the CI-parity self-test and `@types/bun` supplies the `bun:test` typings.

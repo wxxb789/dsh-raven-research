@@ -1,8 +1,16 @@
-import { outputLines, runCommand } from '../lib/process.mjs'
+import { outputLines, runCommand } from '../lib/process.js'
+import type { CheckContext, CheckOutcome } from '../lib/runner.js'
+
+export interface EolRecord {
+  index: string
+  worktree: string
+  attr: string
+  path: string
+}
 
 // `git ls-files --eol -z` emits records like:
 //   i/lf    w/lf    attr/                  \tpath\0
-export function parseEolRecords(stdout) {
+export function parseEolRecords(stdout: string): EolRecord[] {
   return stdout
     .split('\0')
     .filter((record) => record !== '')
@@ -11,17 +19,21 @@ export function parseEolRecords(stdout) {
       if (match === null) {
         throw new Error(`unparseable git ls-files --eol record: ${JSON.stringify(record.slice(0, 120))}`)
       }
-      return { index: match[1], worktree: match[2], attr: match[3], path: match[4] }
+      const [, index, worktree, attr, path] = match
+      if (index === undefined || worktree === undefined || attr === undefined || path === undefined) {
+        throw new Error(`unparseable git ls-files --eol record: ${JSON.stringify(record.slice(0, 120))}`)
+      }
+      return { index, worktree, attr, path }
     })
 }
 
-export function findEolViolations(stdout) {
+export function findEolViolations(stdout: string): EolRecord[] {
   return parseEolRecords(stdout).filter((record) => (
     record.index === 'crlf' || record.index === 'mixed'
   ))
 }
 
-export async function runEolCheck({ cwd, env }) {
+export async function runEolCheck({ cwd, env }: CheckContext): Promise<CheckOutcome> {
   const result = await runCommand({
     command: 'git',
     args: ['ls-files', '--eol', '-z'],
@@ -46,7 +58,7 @@ export async function runEolCheck({ cwd, env }) {
     return { status: 'FAIL', detail: `git ls-files --eol failed (exit ${String(result.code)})`, output: outputLines(result), ran: true }
   }
 
-  let records
+  let records: EolRecord[]
   try {
     records = parseEolRecords(result.stdout)
   } catch (error) {

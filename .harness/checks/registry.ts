@@ -1,24 +1,27 @@
-import { runEolCheck } from './eol.mjs'
-import { runPackaging } from './packaging.mjs'
+import { runEolCheck } from './eol.js'
+import { runPackaging } from './packaging.js'
+import type { Check } from '../lib/runner.js'
 
 const PNPM = 'pnpm'
-const CHECK_TESTS = [
-  '.harness/tests/runner.test.mjs',
-  '.harness/tests/ci-parity.test.mjs',
-  '.harness/tests/packaging.test.mjs',
-  '.harness/tests/eol.test.mjs',
-]
 
-export const groups = Object.freeze({
+export const GROUP_NAMES = Object.freeze(['static', 'build', 'test', 'harness'] as const)
+
+export type GroupName = (typeof GROUP_NAMES)[number]
+
+export const groups: Readonly<Record<GroupName, readonly string[]>> = Object.freeze({
   static: ['lint', 'typecheck', 'eol', 'eval-integrity'],
   build: ['build'],
   test: ['build', 'test'],
   harness: ['harness-self-test', 'packaging'],
 })
 
+export function isGroupName(value: string): value is GroupName {
+  return (GROUP_NAMES as readonly string[]).includes(value)
+}
+
 // Declared order is the execution order. `build` must stay before `test`:
 // the Vitest suite loads lib/client.js and fails when the browser build is absent.
-export const checks = Object.freeze([
+export const checks: readonly Check[] = Object.freeze([
   {
     id: 'lint',
     title: 'Run Oxlint with warnings denied',
@@ -62,10 +65,10 @@ export const checks = Object.freeze([
   },
   {
     id: 'harness-self-test',
-    title: 'Exercise the harness runner with node --test',
-    command: { name: process.execPath, args: ['--test', ...CHECK_TESTS] },
+    title: 'Exercise the harness under bun test',
+    command: { name: process.execPath, args: ['test'] },
     timeoutMs: 120_000,
-    passDetail: 'node --test green',
+    passDetail: 'bun test green',
   },
   {
     id: 'packaging',

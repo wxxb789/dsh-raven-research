@@ -1,21 +1,54 @@
 import { parse } from 'yaml'
 
-export function parseWorkflow(source) {
-  return parse(source)
+export interface WorkflowStep {
+  name?: unknown
+  run?: unknown
+  if?: unknown
+  'continue-on-error'?: unknown
+  [key: string]: unknown
 }
 
-function normalizeSegment(value) {
+export interface WorkflowJob {
+  name?: unknown
+  steps?: WorkflowStep[]
+  if?: unknown
+  'continue-on-error'?: unknown
+  [key: string]: unknown
+}
+
+export interface WorkflowDocument {
+  jobs?: Record<string, WorkflowJob>
+  [key: string]: unknown
+}
+
+export interface CiParityOptions {
+  alias?: string
+  packCommand?: string
+  restated?: readonly string[]
+}
+
+export interface CiParityResult {
+  checkJob: WorkflowJob
+  packJob: WorkflowJob
+  jobs: string[]
+}
+
+export function parseWorkflow(source: string): WorkflowDocument {
+  return parse(source) as WorkflowDocument
+}
+
+function normalizeSegment(value: string): string {
   return value.replace(/\s+/g, ' ').trim()
 }
 
 // Split shell control operators while respecting quoted strings, so a restated
 // check cannot hide behind `&&`, `;`, `||`, or a newline in a run block.
-export function splitCommandSegments(run) {
-  const segments = []
+export function splitCommandSegments(run: string): string[] {
+  const segments: string[] = []
   let current = ''
-  let quote = null
+  let quote: string | null = null
   for (let index = 0; index < run.length; index += 1) {
-    const character = run[index]
+    const character = run.charAt(index)
     if (quote !== null) {
       current += character
       if (character === quote) quote = null
@@ -27,7 +60,7 @@ export function splitCommandSegments(run) {
       continue
     }
     if (character === '\n' || character === ';' || character === '&' || character === '|') {
-      if (run[index + 1] === character) index += 1
+      if (run.charAt(index + 1) === character) index += 1
       segments.push(normalizeSegment(current))
       current = ''
       continue
@@ -38,7 +71,7 @@ export function splitCommandSegments(run) {
   return segments.filter((segment) => segment !== '')
 }
 
-function isFalsey(value) {
+function isFalsey(value: unknown): boolean {
   if (value === false || value === null || value === undefined) return true
   if (typeof value === 'number') return value === 0
   if (typeof value !== 'string') return false
@@ -52,7 +85,7 @@ function isFalsey(value) {
     || expression === "''" || expression === '""'
 }
 
-function assertGateNode(node, label) {
+function assertGateNode(node: WorkflowJob | WorkflowStep, label: string): void {
   if (Object.hasOwn(node, 'if') && isFalsey(node.if)) {
     throw new Error(`${label} is disabled by if: ${JSON.stringify(node.if)}`)
   }
@@ -61,29 +94,29 @@ function assertGateNode(node, label) {
   }
 }
 
-function stepsOf(job, jobName) {
-  if (job === null || typeof job !== 'object' || !Array.isArray(job.steps)) {
+function stepsOf(job: WorkflowJob, jobName: string): WorkflowStep[] {
+  if (job.steps === undefined || !Array.isArray(job.steps)) {
     throw new Error(`ci.yml job "${jobName}" has no steps array`)
   }
   return job.steps
 }
 
-function runSegmentsOf(job) {
-  if (!Array.isArray(job?.steps)) return []
+function runSegmentsOf(job: WorkflowJob): string[] {
+  if (!Array.isArray(job.steps)) return []
   return job.steps.flatMap((step) => (
-    typeof step?.run === 'string' ? splitCommandSegments(step.run) : []
+    typeof step.run === 'string' ? splitCommandSegments(step.run) : []
   ))
 }
 
-function assertSingleCommandStep(step, jobName) {
+function assertSingleCommandStep(step: WorkflowStep, jobName: string): void {
   if (typeof step.run !== 'string') return
   const segments = splitCommandSegments(step.run)
   if (segments.length !== 1) {
-    throw new Error(`ci.yml job "${jobName}" step "${step.name ?? 'run'}" must contain exactly one command; found ${segments.length}`)
+    throw new Error(`ci.yml job "${jobName}" step "${String(step.name ?? 'run')}" must contain exactly one command; found ${segments.length}`)
   }
 }
 
-function assertGateJob(job, jobName) {
+function assertGateJob(job: WorkflowJob, jobName: string): string[] {
   assertGateNode(job, `ci.yml job "${jobName}"`)
   for (const [index, step] of stepsOf(job, jobName).entries()) {
     assertGateNode(step, `ci.yml job "${jobName}" step ${index + 1}`)
@@ -92,19 +125,22 @@ function assertGateJob(job, jobName) {
   return runSegmentsOf(job)
 }
 
-function restates(segment, command) {
+function restates(segment: string, command: string): boolean {
   return segment === command || segment.startsWith(`${command} `)
 }
 
 // CI parity is structural, so it parses real YAML nodes. The alias is the only
 // permitted composition point: any restated check step means CI and local can drift again.
-export function assertCiParity(document, options = {}) {
+export function assertCiParity(
+  document: WorkflowDocument,
+  options: CiParityOptions = {},
+): CiParityResult {
   const alias = options.alias ?? 'pnpm run check'
   const packCommand = options.packCommand ?? 'pnpm run test:pack'
   const restated = options.restated ?? []
 
-  const jobs = document?.jobs
-  if (jobs === null || typeof jobs !== 'object') throw new Error('ci.yml has no jobs object')
+  const jobs = document.jobs
+  if (jobs === undefined) throw new Error('ci.yml has no jobs object')
 
   const checkJob = jobs.check
   if (checkJob === undefined) throw new Error('ci.yml has no "check" job')

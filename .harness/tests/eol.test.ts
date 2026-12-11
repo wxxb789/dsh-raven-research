@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
-import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { test } from 'bun:test'
 
-import { findEolViolations, parseEolRecords, runEolCheck } from '../checks/eol.mjs'
+import { findEolViolations, parseEolRecords, runEolCheck } from '../checks/eol.js'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -30,5 +30,5 @@ test('malformed git ls-files --eol output fails closed', () => {
 test('the real repository has zero CRLF or mixed index EOL files', async () => {
   const result = await runEolCheck({ cwd: repoRoot, env: process.env })
   assert.equal(result.status, 'PASS', result.detail)
-  assert.match(result.detail, /zero CRLF or mixed index EOL/)
+  assert.match(String(result.detail), /zero CRLF or mixed index EOL/)
 })

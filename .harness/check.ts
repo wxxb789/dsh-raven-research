@@ -1,23 +1,32 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { checks, groups } from './checks/registry.mjs'
-import { resolveRepoRootFromHarnessEntry } from './lib/paths.mjs'
-import { exitCode, renderHuman, renderJson, runChecks } from './lib/runner.mjs'
+import { checks, groups, isGroupName, type GroupName } from './checks/registry.js'
+import { resolveRepoRootFromHarnessEntry } from './lib/paths.js'
+import { exitCode, renderHuman, renderJson, runChecks } from './lib/runner.js'
 
-function usage() {
+interface Options {
+  list: boolean
+  json: boolean
+  group: GroupName | null
+}
+
+type ParseResult = { options: Options } | { error: string }
+
+function usage(): string {
   return [
-    'Usage: node .harness/check.mjs [--list] [--json] [--group <name>]',
+    'Usage: bun run .harness/check.ts [--list] [--json] [--group <name>]',
     `Groups: ${Object.keys(groups).join(', ')}`,
     'Checks always run at the repository root, whatever the current directory is.',
   ].join('\n')
 }
 
-function parseArgs(argv) {
-  const options = { list: false, json: false, group: null }
+function parseArgs(argv: readonly string[]): ParseResult {
+  const options: Options = { list: false, json: false, group: null }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
+    if (arg === undefined) continue
     if (arg === '--list') {
       options.list = true
       continue
@@ -35,7 +44,7 @@ function parseArgs(argv) {
       if (group === undefined || group.startsWith('--')) {
         return { error: '--group requires a group name' }
       }
-      if (!Object.hasOwn(groups, group)) {
+      if (!isGroupName(group)) {
         return { error: `unknown group: ${group}` }
       }
       options.group = group
@@ -49,7 +58,7 @@ function parseArgs(argv) {
   return { options }
 }
 
-export function isDirectRun(entry = process.argv[1], moduleUrl = import.meta.url) {
+export function isDirectRun(entry: string | undefined = process.argv[1], moduleUrl: string = import.meta.url): boolean {
   if (typeof entry !== 'string' || entry === '') return false
   try {
     return realpathSync.native(entry) === realpathSync.native(fileURLToPath(moduleUrl))
@@ -58,14 +67,14 @@ export function isDirectRun(entry = process.argv[1], moduleUrl = import.meta.url
   }
 }
 
-function describeGroups(id) {
+function describeGroups(id: string): string {
   return Object.entries(groups)
     .filter(([, ids]) => ids.includes(id))
     .map(([name]) => name)
     .join(', ')
 }
 
-function listChecks(root) {
+function listChecks(root: string): string {
   const lines = [
     'dsh-raven-research harness',
     `root: ${root}`,
@@ -78,9 +87,9 @@ function listChecks(root) {
   return `${lines.join('\n')}\n`
 }
 
-async function main() {
+async function main(): Promise<void> {
   const parsed = parseArgs(process.argv.slice(2))
-  if (parsed.error !== undefined) {
+  if ('error' in parsed) {
     process.stderr.write(`error: ${parsed.error}\n\n${usage()}\n`)
     process.exit(2)
   }
@@ -97,7 +106,7 @@ async function main() {
     ? [...checks]
     : checks.filter((check) => groups[group].includes(check.id))
   if (selected.length === 0) {
-    process.stderr.write(`error: group "${group}" selects no checks\n\n${usage()}\n`)
+    process.stderr.write(`error: group "${group ?? ''}" selects no checks\n\n${usage()}\n`)
     process.exit(2)
   }
 

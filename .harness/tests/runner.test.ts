@@ -3,26 +3,29 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { test } from 'bun:test'
 
-import { isDirectRun } from '../check.mjs'
-import { checks, groups } from '../checks/registry.mjs'
-import { resolveExecutable, resolveRepoRootFromHarnessEntry } from '../lib/paths.mjs'
-import { runCommand } from '../lib/process.mjs'
+import { isDirectRun } from '../check.js'
+import { checks, groups } from '../checks/registry.js'
+import { resolveExecutable, resolveRepoRootFromHarnessEntry } from '../lib/paths.js'
+import { runCommand } from '../lib/process.js'
 import {
   exitCode,
   renderHuman,
   renderJson,
   runChecks,
-} from '../lib/runner.mjs'
+  type Check,
+  type CheckOutcome,
+  type RunResult,
+} from '../lib/runner.js'
 
 const testsDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(testsDir, '..', '..')
-const checkPath = join(repoRoot, '.harness', 'check.mjs')
+const checkPath = join(repoRoot, '.harness', 'check.ts')
 const canonicalRoot = realpathSync.native(repoRoot)
 
-function runList(cwd) {
+function runList(cwd: string) {
   return spawnSync(process.execPath, [checkPath, '--list'], {
     cwd,
     encoding: 'utf8',
@@ -31,11 +34,33 @@ function runList(cwd) {
   })
 }
 
-function samePath(left, right) {
+function samePath(left: string, right: string): boolean {
   return process.platform === 'win32'
     ? left.toLowerCase() === right.toLowerCase()
     : left === right
 }
+
+function firstCheck(result: RunResult) {
+  const [check] = result.checks
+  if (check === undefined) throw new Error('expected at least one check result')
+  return check
+}
+
+function directoryLinksAvailable(): boolean {
+  const probeRoot = mkdtempSync(join(tmpdir(), 'raven-harness-link-probe-'))
+  try {
+    const target = join(probeRoot, 'target')
+    mkdirSync(target)
+    symlinkSync(target, join(probeRoot, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(probeRoot, { recursive: true, force: true })
+  }
+}
+
+const directoryLinks = directoryLinksAvailable()
 
 test('resolves the repo root from the runner file, not from cwd', () => {
   assert.ok(samePath(
@@ -45,7 +70,7 @@ test('resolves the repo root from the runner file, not from cwd', () => {
 
   const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-root-'))
   try {
-    const fakeCheck = join(tempRoot, '.harness', 'check.mjs')
+    const fakeCheck = join(tempRoot, '.harness', 'check.ts')
     mkdirSync(dirname(fakeCheck), { recursive: true })
     writeFileSync(fakeCheck, '')
     assert.ok(samePath(
@@ -114,21 +139,16 @@ test('unknown arguments and groups print usage and exit 2 without running checks
   }
 })
 
-test('the direct-run guard canonicalizes symlinks and junctions', (t) => {
+test.skipIf(!directoryLinks)('the direct-run guard canonicalizes symlinks and junctions', () => {
   assert.equal(isDirectRun(checkPath, pathToFileURL(checkPath).href), true)
-  assert.equal(isDirectRun(join(testsDir, 'runner.test.mjs'), pathToFileURL(checkPath).href), false)
+  assert.equal(isDirectRun(join(testsDir, 'runner.test.ts'), pathToFileURL(checkPath).href), false)
 
   const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-link-'))
   const linkRoot = join(tempRoot, 'repo-link')
   try {
-    try {
-      symlinkSync(repoRoot, linkRoot, process.platform === 'win32' ? 'junction' : 'dir')
-    } catch (error) {
-      t.skip(`directory links unavailable: ${error.code ?? error.message}`)
-      return
-    }
+    symlinkSync(repoRoot, linkRoot, process.platform === 'win32' ? 'junction' : 'dir')
 
-    const linkedCheck = join(linkRoot, '.harness', 'check.mjs')
+    const linkedCheck = join(linkRoot, '.harness', 'check.ts')
     assert.equal(isDirectRun(linkedCheck, pathToFileURL(checkPath).href), true)
 
     const result = spawnSync(process.execPath, [linkedCheck, '--list'], {
@@ -156,10 +176,11 @@ test('a pnpm argument separator is accepted before flags', () => {
 })
 
 test('--json schema carries schema_version, ok, partial, and only the four result fields', async () => {
-  const result = await runChecks([
-    { id: 'alpha', title: 'Alpha', run: async () => ({ status: 'PASS', detail: 'ran' }) },
-    { id: 'beta', title: 'Beta', run: async () => ({ status: 'FAIL', detail: 'broke', output: ['line'] }) },
-  ], { cwd: repoRoot })
+  const registered: Check[] = [
+    { id: 'alpha', title: 'Alpha', run: async (): Promise<CheckOutcome> => ({ status: 'PASS', detail: 'ran' }) },
+    { id: 'beta', title: 'Beta', run: async (): Promise<CheckOutcome> => ({ status: 'FAIL', detail: 'broke', output: ['line'] }) },
+  ]
+  const result = await runChecks(registered, { cwd: repoRoot })
 
   const json = renderJson(result)
   assert.deepEqual(Object.keys(json), ['schema_version', 'ok', 'partial', 'checks'])
@@ -177,17 +198,17 @@ test('--json schema carries schema_version, ok, partial, and only the four resul
 })
 
 test('executes checks in declared order and keeps build before test in the registry', async () => {
-  const executed = []
+  const executed: string[] = []
   const result = await runChecks([
     {
       id: 'build',
       title: 'Build',
-      run: async () => { executed.push('build'); return { status: 'FAIL', detail: 'build broke' } },
+      run: async (): Promise<CheckOutcome> => { executed.push('build'); return { status: 'FAIL', detail: 'build broke' } },
     },
     {
       id: 'test',
       title: 'Test',
-      run: async () => { executed.push('test'); return { status: 'PASS', detail: 'tests passed' } },
+      run: async (): Promise<CheckOutcome> => { executed.push('test'); return { status: 'PASS', detail: 'tests passed' } },
     },
   ], { cwd: repoRoot })
 
@@ -204,7 +225,7 @@ test('executes checks in declared order and keeps build before test in the regis
 test('a failing check fails the gate with exit code 1 and bounded output', async () => {
   const output = Array.from({ length: 200 }, (_, index) => `diagnostic line ${index}`)
   const result = await runChecks([
-    { id: 'must-fail', title: 'Must fail', run: async () => ({ status: 'FAIL', detail: 'expected failure', output }) },
+    { id: 'must-fail', title: 'Must fail', run: async (): Promise<CheckOutcome> => ({ status: 'FAIL', detail: 'expected failure', output }) },
   ], { cwd: repoRoot })
 
   assert.equal(result.ok, false)
@@ -222,18 +243,18 @@ test('zero executed checks and required skips fail closed', async () => {
   assert.ok(renderHuman(empty).includes('GATE: FAIL'))
 
   const skipped = await runChecks([
-    { id: 'skip', title: 'Skip', run: async () => ({ status: 'SKIP', detail: 'missing tool' }) },
+    { id: 'skip', title: 'Skip', run: async (): Promise<CheckOutcome> => ({ status: 'SKIP', detail: 'missing tool' }) },
   ], { cwd: repoRoot })
-  assert.equal(skipped.checks[0].status, 'FAIL')
-  assert.match(skipped.checks[0].detail, /missing tool \(required\)/)
+  assert.equal(firstCheck(skipped).status, 'FAIL')
+  assert.match(firstCheck(skipped).detail, /missing tool \(required\)/)
   assert.equal(skipped.executed, 0)
   assert.equal(skipped.ok, false)
 })
 
 test('optional SKIP/BOUNDARY are disclosed as a partial pass', async () => {
   const result = await runChecks([
-    { id: 'required', title: 'Required', run: async () => ({ status: 'PASS', detail: 'ok' }) },
-    { id: 'linux-only', title: 'Linux only', run: async () => ({ status: 'BOUNDARY', detail: 'not available here' }) },
+    { id: 'required', title: 'Required', run: async (): Promise<CheckOutcome> => ({ status: 'PASS', detail: 'ok' }) },
+    { id: 'linux-only', title: 'Linux only', run: async (): Promise<CheckOutcome> => ({ status: 'BOUNDARY', detail: 'not available here' }) },
   ], { cwd: repoRoot, requiredIds: ['required'] })
 
   assert.equal(result.ok, true)
@@ -251,8 +272,8 @@ test('missing executables become required failures, not silent passes', async ()
     },
   ], { cwd: repoRoot })
 
-  assert.equal(result.checks[0].status, 'FAIL')
-  assert.match(result.checks[0].detail, /missing executable/)
+  assert.equal(firstCheck(result).status, 'FAIL')
+  assert.match(firstCheck(result).detail, /missing executable/)
   assert.equal(result.executed, 0)
 })
 
@@ -268,8 +289,8 @@ test('a timed-out child is killed and reported as FAIL', async () => {
   ], { cwd: repoRoot })
 
   assert.ok(Date.now() - started < 15_000, 'timeout cleanup did not return promptly')
-  assert.equal(result.checks[0].status, 'FAIL')
-  assert.match(result.checks[0].detail, /timed out/)
+  assert.equal(firstCheck(result).status, 'FAIL')
+  assert.match(firstCheck(result).detail, /timed out/)
 })
 
 test('captured child output is CRLF-normalized', async () => {
@@ -285,16 +306,15 @@ test('captured child output is CRLF-normalized', async () => {
     },
   ], { cwd: repoRoot })
 
-  assert.equal(result.checks[0].status, 'FAIL')
-  assert.ok(result.checks[0].output.length > 0)
-  for (const line of result.checks[0].output) {
+  const check = firstCheck(result)
+  assert.equal(check.status, 'FAIL')
+  assert.ok(check.output.length > 0)
+  for (const line of check.output) {
     assert.ok(!line.includes('\r'), `line retained a CR: ${JSON.stringify(line)}`)
   }
 })
 
-test('Windows resolves PATHEXT shims and runs .cmd files without shell:true', {
-  skip: process.platform !== 'win32',
-}, async () => {
+test.skipIf(process.platform !== 'win32')('Windows resolves PATHEXT shims and runs .cmd files without shell:true', async () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-cmd-'))
   try {
     const binDir = join(tempRoot, 'node_modules', '.bin')
@@ -319,9 +339,7 @@ test('Windows resolves PATHEXT shims and runs .cmd files without shell:true', {
   }
 })
 
-test('Windows resolution honors env, Path casing, quotes, and PATHEXT order', {
-  skip: process.platform !== 'win32',
-}, () => {
+test.skipIf(process.platform !== 'win32')('Windows resolution honors env, Path casing, quotes, and PATHEXT order', () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-path-'))
   try {
     const posixDir = join(tempRoot, 'posix-shims')
@@ -342,27 +360,26 @@ test('Windows resolution honors env, Path casing, quotes, and PATHEXT order', {
     assert.equal(resolveExecutable(join(posixDir, 'raven-probe'), tempRoot, env), undefined)
 
     const direct = resolveExecutable(join(cmdDir, 'raven-probe'), tempRoot, env)
-    assert.ok(samePath(direct, realpathSync.native(join(cmdDir, 'raven-probe.cmd'))))
+    assert.ok(samePath(direct ?? '', realpathSync.native(join(cmdDir, 'raven-probe.cmd'))))
 
     const explicit = resolveExecutable('raven-probe.cmd', tempRoot, {
       Path: cmdDir,
       PATHEXT: '.CMD',
     })
-    assert.ok(samePath(explicit, realpathSync.native(join(cmdDir, 'raven-probe.cmd'))))
+    assert.ok(samePath(explicit ?? '', realpathSync.native(join(cmdDir, 'raven-probe.cmd'))))
 
     const preferExe = resolveExecutable('raven-probe', tempRoot, {
       Path: cmdDir,
       PATHEXT: '.EXE;.CMD',
     })
+    assert.ok(preferExe !== undefined)
     assert.ok(preferExe.toLowerCase().endsWith('.exe'))
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
   }
 })
 
-test('Windows .cmd launches reject shell metacharacters before spawn', {
-  skip: process.platform !== 'win32',
-}, async () => {
+test.skipIf(process.platform !== 'win32')('Windows .cmd launches reject shell metacharacters before spawn', async () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'raven-harness-inject-'))
   try {
     const cmdPath = join(tempRoot, 'echo-probe.cmd')
@@ -375,8 +392,8 @@ test('Windows .cmd launches reject shell metacharacters before spawn', {
         cwd: tempRoot,
         timeoutMs: 10_000,
       })
-      assert.match(result.launchError, /metacharacters/)
-      assert.ok(!String(result.stdout).includes('INJECTED'))
+      assert.match(String(result.launchError), /metacharacters/)
+      assert.ok(!result.stdout.includes('INJECTED'))
     }
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
