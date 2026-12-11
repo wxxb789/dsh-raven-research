@@ -1,29 +1,58 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { test } from 'bun:test'
 import { stringify } from 'yaml'
 
-import { checks } from '../checks/registry.mjs'
-import { assertCiParity, parseWorkflow, splitCommandSegments } from '../lib/ci-parity.mjs'
+import { checks } from '../checks/registry.js'
+import {
+  assertCiParity,
+  parseWorkflow,
+  splitCommandSegments,
+  type WorkflowDocument,
+  type WorkflowJob,
+  type WorkflowStep,
+} from '../lib/ci-parity.js'
+import type { Check } from '../lib/runner.js'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const ciPath = join(repoRoot, '.github', 'workflows', 'ci.yml')
 const source = readFileSync(ciPath, 'utf8')
-const restated = checks
-  .filter((check) => check.command?.name === 'pnpm')
-  .map((check) => ['pnpm', ...check.command.args].join(' '))
 
-function reparsed(document) {
+function pnpmCommand(check: Check): string[] {
+  if (check.command === undefined || check.command.name !== 'pnpm') return []
+  return [['pnpm', ...check.command.args].join(' ')]
+}
+
+const restated = checks.flatMap(pnpmCommand)
+
+function reparsed(document: WorkflowDocument): WorkflowDocument {
   return parseWorkflow(stringify(document))
+}
+
+function jobsOf(document: WorkflowDocument): Record<string, WorkflowJob> {
+  if (document.jobs === undefined) throw new Error('ci.yml has no jobs object')
+  return document.jobs
+}
+
+function job(document: WorkflowDocument, name: string): WorkflowJob & { steps: WorkflowStep[] } {
+  const value = document.jobs?.[name]
+  if (value === undefined) throw new Error(`ci.yml has no "${name}" job`)
+  if (!Array.isArray(value.steps)) throw new Error(`ci.yml job "${name}" has no steps array`)
+  return value as WorkflowJob & { steps: WorkflowStep[] }
+}
+
+function stepAt(jobDefinition: WorkflowJob & { steps: WorkflowStep[] }, index: number): WorkflowStep {
+  const step = jobDefinition.steps[index]
+  if (step === undefined) throw new Error(`ci.yml job has no step at index ${index}`)
+  return step
 }
 
 test('the real ci.yml invokes the alias once and never restates individual checks', () => {
   const document = parseWorkflow(source)
 
-  assert.equal(typeof document.jobs, 'object')
-  assert.equal(document.jobs.check.name, 'check (node ${{ matrix.node }})')
+  assert.equal(job(document, 'check').name, 'check (node ${{ matrix.node }})')
   assert.ok(restated.includes('pnpm run lint'))
   assert.ok(restated.includes('pnpm run build'))
   assert.ok(restated.includes('pnpm run test'))
@@ -35,10 +64,10 @@ test('the real ci.yml invokes the alias once and never restates individual check
 
 test('a restated check step in the check job is rejected', () => {
   const document = parseWorkflow(source)
-  const steps = document.jobs.check.steps
-  const aliasIndex = steps.findIndex((step) => step.run === 'pnpm run check')
+  const checkJob = job(document, 'check')
+  const aliasIndex = checkJob.steps.findIndex((step) => step.run === 'pnpm run check')
   assert.ok(aliasIndex >= 0)
-  steps.splice(aliasIndex + 1, 0, { name: 'Lint again', run: 'pnpm run lint' })
+  checkJob.steps.splice(aliasIndex + 1, 0, { name: 'Lint again', run: 'pnpm run lint' })
 
   assert.throws(
     () => assertCiParity(reparsed(document), { restated }),
@@ -48,7 +77,7 @@ test('a restated check step in the check job is rejected', () => {
 
 test('a shell-chained check step is rejected before it can restate a check', () => {
   const document = parseWorkflow(source)
-  const alias = document.jobs.check.steps.find((step) => step.run === 'pnpm run check')
+  const alias = job(document, 'check').steps.find((step) => step.run === 'pnpm run check')
   assert.ok(alias !== undefined)
   alias.run = 'pnpm run check && echo ok'
 
@@ -60,7 +89,7 @@ test('a shell-chained check step is rejected before it can restate a check', () 
 
 test('shell-chained and multi-line restated commands in any job are rejected', () => {
   const chained = parseWorkflow(source)
-  chained.jobs.quality = {
+  jobsOf(chained).quality = {
     'runs-on': 'ubuntu-latest',
     steps: [{ run: 'echo before; pnpm run lint' }],
   }
@@ -70,7 +99,7 @@ test('shell-chained and multi-line restated commands in any job are rejected', (
   )
 
   const multiline = parseWorkflow(source)
-  multiline.jobs.quality = {
+  jobsOf(multiline).quality = {
     'runs-on': 'ubuntu-latest',
     steps: [{ run: 'echo before\npnpm run build\n' }],
   }
@@ -90,14 +119,14 @@ test('command segmentation respects quoted operators', () => {
 
 test('disabled gate jobs and steps are rejected', () => {
   const disabledJob = parseWorkflow(source)
-  disabledJob.jobs.check.if = '${{ false }}'
+  job(disabledJob, 'check').if = '${{ false }}'
   assert.throws(
     () => assertCiParity(reparsed(disabledJob), { restated }),
     /disabled by if/,
   )
 
   const disabledStep = parseWorkflow(source)
-  disabledStep.jobs.check.steps[0].if = false
+  stepAt(job(disabledStep, 'check'), 0).if = false
   assert.throws(
     () => assertCiParity(reparsed(disabledStep), { restated }),
     /disabled by if/,
@@ -106,21 +135,21 @@ test('disabled gate jobs and steps are rejected', () => {
 
 test('continue-on-error on gate jobs and steps is rejected', () => {
   const jobLevel = parseWorkflow(source)
-  jobLevel.jobs.check['continue-on-error'] = 'true'
+  job(jobLevel, 'check')['continue-on-error'] = 'true'
   assert.throws(
     () => assertCiParity(reparsed(jobLevel), { restated }),
     /continue-on-error/,
   )
 
   const booleanJobLevel = parseWorkflow(source)
-  booleanJobLevel.jobs.check['continue-on-error'] = true
+  job(booleanJobLevel, 'check')['continue-on-error'] = true
   assert.throws(
     () => assertCiParity(reparsed(booleanJobLevel), { restated }),
     /continue-on-error/,
   )
 
   const stepLevel = parseWorkflow(source)
-  const alias = stepLevel.jobs.check.steps.find((step) => step.run === 'pnpm run check')
+  const alias = job(stepLevel, 'check').steps.find((step) => step.run === 'pnpm run check')
   assert.ok(alias !== undefined)
   alias['continue-on-error'] = '${{ true }}'
   assert.throws(
@@ -129,7 +158,7 @@ test('continue-on-error on gate jobs and steps is rejected', () => {
   )
 
   const explicitlyFalse = parseWorkflow(source)
-  const harmless = explicitlyFalse.jobs.check.steps.find((step) => step.run === 'pnpm run check')
+  const harmless = job(explicitlyFalse, 'check').steps.find((step) => step.run === 'pnpm run check')
   assert.ok(harmless !== undefined)
   harmless['continue-on-error'] = false
   assert.doesNotThrow(() => assertCiParity(reparsed(explicitlyFalse), { restated }))
@@ -137,8 +166,8 @@ test('continue-on-error on gate jobs and steps is rejected', () => {
 
 test('a missing alias step is rejected', () => {
   const document = parseWorkflow(source)
-  document.jobs.check.steps = document.jobs.check.steps
-    .filter((step) => step.run !== 'pnpm run check')
+  const checkJob = job(document, 'check')
+  checkJob.steps = checkJob.steps.filter((step) => step.run !== 'pnpm run check')
 
   assert.throws(
     () => assertCiParity(reparsed(document), { restated }),
@@ -148,8 +177,8 @@ test('a missing alias step is rejected', () => {
 
 test('the separate pack job must keep pnpm run test:pack', () => {
   const document = parseWorkflow(source)
-  document.jobs.pack.steps = document.jobs.pack.steps
-    .filter((step) => step.run !== 'pnpm run test:pack')
+  const packJob = job(document, 'pack')
+  packJob.steps = packJob.steps.filter((step) => step.run !== 'pnpm run test:pack')
 
   assert.throws(
     () => assertCiParity(reparsed(document), { restated }),
@@ -158,8 +187,10 @@ test('the separate pack job must keep pnpm run test:pack', () => {
 })
 
 test('package.json check is one pointer, not a shell chain', () => {
-  const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
-  assert.equal(manifest.scripts.check, 'node .harness/check.mjs')
+  const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>
+  }
+  assert.equal(manifest.scripts.check, 'bun run .harness/check.ts')
   assert.ok(!manifest.scripts.check.includes('&&'))
-  assert.ok(manifest.scripts.lint.includes('.harness'))
+  assert.ok(manifest.scripts.lint?.includes('.harness') === true)
 })

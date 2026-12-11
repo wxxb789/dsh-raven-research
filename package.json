@@ -92,7 +92,7 @@
     "test:dsh": "pnpm run build && tsx scripts/run-dsh-test.ts",
     "test:pack": "tsx scripts/verify-packed-install.ts",
     "eval": "tsx scripts/run-evaluation.ts",
-    "check": "node .harness/check.mjs",
+    "check": "bun run .harness/check.ts",
     "check:release": "pnpm run check && pnpm run test:pack && pnpm run test:dsh"
   },
   "peerDependenciesComment": [
@@ -138,6 +138,7 @@
     "@deepseek-ai/dsh-tools": "0.1.0-rc.6",
     "@deepseek-ai/dsh-web": "0.1.0-rc.6",
     "@deepseek-ai/schemastery": "3.18.1",
+    "@types/bun": "1.4.5",
     "@types/node": "22.20.7",
     "@types/react": "18.3.31",
     "markdown-it": "15.0.3",

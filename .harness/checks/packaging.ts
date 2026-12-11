@@ -1,26 +1,46 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { outputLines, runCommand } from '../lib/process.mjs'
+import { outputLines, runCommand } from '../lib/process.js'
+import type { CheckContext, CheckOutcome } from '../lib/runner.js'
 
-const BROAD_ENTRIES = new Set(['', '.', '..', '*', '**', '**/*', '*/*'])
+const BROAD_ENTRIES: Readonly<Record<string, true>> = Object.freeze({
+  '': true,
+  '.': true,
+  '..': true,
+  '*': true,
+  '**': true,
+  '**/*': true,
+  '*/*': true,
+})
 
-export function normalizeAllowlistEntry(entry) {
+export interface PackageManifest {
+  files?: unknown
+}
+
+export type PackFile = Record<string, unknown>
+
+export interface PackPayload {
+  files: PackFile[]
+  packages: number
+}
+
+export function normalizeAllowlistEntry(entry: string): string {
   let normalized = entry.trim().replaceAll('\\', '/')
   while (normalized.startsWith('./')) normalized = normalized.slice(2)
   return normalized.replace(/\/+$/, '')
 }
 
-function isHarnessPath(path) {
+function isHarnessPath(path: string): boolean {
   return path.split('/').includes('.harness')
 }
 
-export function assertPackagingAllowlist(manifest) {
-  if (!Array.isArray(manifest?.files) || manifest.files.length === 0) {
+export function assertPackagingAllowlist(manifest: PackageManifest): void {
+  if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
     throw new Error('package.json "files" must be a non-empty publication allowlist')
   }
 
-  const normalized = []
+  const normalized: string[] = []
   for (const raw of manifest.files) {
     if (typeof raw !== 'string' || raw.trim() === '') {
       throw new Error('package.json "files" contains an empty or non-string entry')
@@ -29,7 +49,7 @@ export function assertPackagingAllowlist(manifest) {
       throw new Error(`package.json "files" contains a negation entry: ${raw}`)
     }
     const entry = normalizeAllowlistEntry(raw)
-    if (BROAD_ENTRIES.has(entry) || entry.startsWith('/') || entry.includes('..')) {
+    if (Object.hasOwn(BROAD_ENTRIES, entry) || entry.startsWith('/') || entry.includes('..')) {
       throw new Error(`package.json "files" contains a broad or escaping entry: ${raw}`)
     }
     if (isHarnessPath(entry)) {
@@ -43,33 +63,36 @@ export function assertPackagingAllowlist(manifest) {
   }
 }
 
-function tryParseJson(text) {
+function tryParseJson(text: string): { ok: true; value: unknown } | { ok: false } {
   try {
-    return { ok: true, value: JSON.parse(text) }
+    return { ok: true, value: JSON.parse(text) as unknown }
   } catch {
     return { ok: false }
   }
 }
 
-function normalizePackPayload(parsed) {
-  const entries = Array.isArray(parsed) ? parsed : [parsed]
+function normalizePackPayload(parsed: unknown): PackPayload {
+  const entries: unknown[] = Array.isArray(parsed) ? parsed : [parsed]
   if (entries.length === 0) throw new Error('pnpm pack --json returned an empty array')
+  const files: PackFile[] = []
   for (const entry of entries) {
-    if (!Array.isArray(entry?.files)) throw new Error('pnpm pack --json result has no files array')
+    if (typeof entry !== 'object' || entry === null || !('files' in entry) || !Array.isArray(entry.files)) {
+      throw new Error('pnpm pack --json result has no files array')
+    }
+    for (const file of entry.files) {
+      files.push(typeof file === 'object' && file !== null ? file as PackFile : {})
+    }
   }
-  return {
-    files: entries.flatMap((entry) => entry.files),
-    packages: entries.length,
-  }
+  return { files, packages: entries.length }
 }
 
-export function parsePackJson(stdout) {
+export function parsePackJson(stdout: string): PackPayload {
   const direct = tryParseJson(stdout.trim())
   if (direct.ok) return normalizePackPayload(direct.value)
 
   const lines = stdout.split('\n')
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const first = lines[index].trimStart()
+    const first = (lines[index] ?? '').trimStart()
     if (!first.startsWith('{') && !first.startsWith('[')) continue
     const parsed = tryParseJson(lines.slice(index).join('\n').trim())
     if (parsed.ok) return normalizePackPayload(parsed.value)
@@ -78,16 +101,16 @@ export function parsePackJson(stdout) {
   throw new Error('pnpm pack --json produced no parseable JSON value')
 }
 
-export function harnessEntries(files) {
+export function harnessEntries(files: readonly PackFile[]): string[] {
   return files
-    .map((file) => file?.path)
-    .filter((path) => typeof path === 'string')
+    .map((file) => file.path)
+    .filter((path): path is string => typeof path === 'string')
     .map((path) => normalizeAllowlistEntry(path))
     .filter((path) => isHarnessPath(path))
 }
 
-export async function runPackaging({ cwd, env }) {
-  const manifest = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
+export async function runPackaging({ cwd, env }: CheckContext): Promise<CheckOutcome> {
+  const manifest = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as PackageManifest
   assertPackagingAllowlist(manifest)
 
   const result = await runCommand({
@@ -111,7 +134,7 @@ export async function runPackaging({ cwd, env }) {
     return { status: 'FAIL', detail: `pnpm pack --dry-run failed (exit ${String(result.code)})`, output: outputLines(result), ran: true }
   }
 
-  let packed
+  let packed: PackPayload
   try {
     packed = parsePackJson(result.stdout)
   } catch (error) {

@@ -1,21 +1,22 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { test } from 'bun:test'
 
 import {
   assertPackagingAllowlist,
   harnessEntries,
   parsePackJson,
-} from '../checks/packaging.mjs'
+  type PackageManifest,
+} from '../checks/packaging.js'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
+const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as PackageManifest
 
 test('the real package.json files allowlist passes', () => {
   assertPackagingAllowlist(manifest)
-  assert.ok(manifest.files.includes('lib'))
+  assert.ok(Array.isArray(manifest.files) && manifest.files.includes('lib'))
 })
 
 test('a .harness entry in the allowlist fails closed', () => {
@@ -24,7 +25,7 @@ test('a .harness entry in the allowlist fails closed', () => {
     /publishes harness sources/,
   )
   assert.throws(
-    () => assertPackagingAllowlist({ files: ['lib', '.harness/check.mjs'] }),
+    () => assertPackagingAllowlist({ files: ['lib', '.harness/check.ts'] }),
     /publishes harness sources/,
   )
   assert.throws(
@@ -32,11 +33,11 @@ test('a .harness entry in the allowlist fails closed', () => {
     /publishes harness sources/,
   )
   assert.throws(
-    () => assertPackagingAllowlist({ files: ['lib', '.harness\\check.mjs'] }),
+    () => assertPackagingAllowlist({ files: ['lib', '.harness\\check.ts'] }),
     /publishes harness sources/,
   )
   assert.throws(
-    () => assertPackagingAllowlist({ files: ['lib', 'lib/.harness/leak.mjs'] }),
+    () => assertPackagingAllowlist({ files: ['lib', 'lib/.harness/leak.ts'] }),
     /publishes harness sources/,
   )
 })
@@ -91,19 +92,19 @@ test('pnpm pack JSON parser rejects missing or invalid output', () => {
 test('only paths under the literal .harness/ directory are leaks', () => {
   const leaked = harnessEntries([
     { path: 'lib/index.js' },
-    { path: '.harness/check.mjs' },
+    { path: '.harness/check.ts' },
     { path: '.harness' },
-    { path: './.harness/check.mjs' },
-    { path: '.harness\\check.mjs' },
-    { path: 'package/.harness/leak.mjs' },
+    { path: './.harness/check.ts' },
+    { path: '.harness\\check.ts' },
+    { path: 'package/.harness/leak.ts' },
     { path: '.harness-under-test/fixture.txt' },
     { path: 'lib/.harness.js' },
   ])
   assert.deepEqual(leaked, [
-    '.harness/check.mjs',
+    '.harness/check.ts',
     '.harness',
-    '.harness/check.mjs',
-    '.harness/check.mjs',
-    'package/.harness/leak.mjs',
+    '.harness/check.ts',
+    '.harness/check.ts',
+    'package/.harness/leak.ts',
   ])
 })
