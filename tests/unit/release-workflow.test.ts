@@ -7,9 +7,10 @@ const contributing = readFileSync(new URL('../../CONTRIBUTING.md', import.meta.u
 const gitignore = readFileSync(new URL('../../.gitignore', import.meta.url), 'utf8')
 
 describe('release workflow compatibility gate', () => {
-  it('runs deterministic evaluation integrity in pull-request CI', () => {
-    expect(ci).toContain('name: Validate evaluation inputs')
-    expect(ci).toContain('run: pnpm run eval -- check')
+  it('runs the single harness alias in pull-request CI', () => {
+    expect(ci).toContain('name: Check')
+    expect(ci).toContain('run: pnpm run check')
+    expect(ci).not.toContain('run: pnpm run eval -- check')
   })
 
   it('checks the exact pinned Harness before npm publish', () => {
